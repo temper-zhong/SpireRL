@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 478" role="img">
+<title>Mean final floor on fixed evaluation seeds</title><desc>Baseline reward  /  19 checkpoints per character  /  Greedy evaluation at Ascension 0</desc>
+<rect width="100%" height="100%" fill="#FAFCFD" rx="14"/>
+<g font-family="Inter, Segoe UI, Arial, sans-serif">
+<text x="32.0" y="44.0" font-size="26" fill="#172E3A" text-anchor="start" font-weight="700">Mean final floor on fixed evaluation seeds</text>
+<text x="32.0" y="73.0" font-size="17" fill="#506575" text-anchor="start" font-weight="400">Baseline reward  /  19 checkpoints per character  /  Greedy evaluation at Ascension 0</text>
+<path d="M64.0 394.0L719.0 394.0" stroke="#DCE5E9" stroke-width="1"/>
+<text x="49.0" y="399.0" font-size="16" fill="#506575" text-anchor="end" font-weight="400">8</text>
+<path d="M64.0 332.0L719.0 332.0" stroke="#DCE5E9" stroke-width="1"/>
+<text x="49.0" y="337.0" font-size="16" fill="#506575" text-anchor="end" font-weight="400">10</text>
+<path d="M64.0 270.0L719.0 270.0" stroke="#DCE5E9" stroke-width="1"/>
+<text x="49.0" y="275.0" font-size="16" fill="#506575" text-anchor="end" font-weight="400">12</text>
+<path d="M64.0 208.0L719.0 208.0" stroke="#DCE5E9" stroke-width="1"/>
+<text x="49.0" y="213.0" font-size="16" fill="#506575" text-anchor="end" font-weight="400">14</text>
+<path d="M64.0 146.0L719.0 146.0" stroke="#DCE5E9" stroke-width="1"/>
+<text x="49.0" y="151.0" font-size="16" fill="#506575" text-anchor="end" font-weight="400">16</text>
+<path d="M64.0 394.0L64.0 400.0" stroke="#DCE5E9" stroke-width="1"/>
+<text x="64.0" y="421.0" font-size="16" fill="#506575" text-anchor="middle" font-weight="400">100k</text>
+<path d="M173.2 394.0L173.2 400.0" stroke="#DCE5E9" stroke-width="1"/>
+<text x="173.2" y="421.0" font-size="16" fill="#506575" text-anchor="middle" font-weight="400">250k</text>
+<path d="M282.3 394.0L282.3 400.0" stroke="#DCE5E9" stroke-width="1"/>
+<text x="282.3" y="421.0" font-size="16" fill="#506575" text-anchor="middle" font-weight="400">400k</text>
+<path d="M391.5 394.0L391.5 400.0" stroke="#DCE5E9" stroke-width="1"/>
+<text x="391.5" y="421.0" font-size="16" fill="#506575" text-anchor="middle" font-weight="400">550k</text>
+<path d="M500.7 394.0L500.7 400.0" stroke="#DCE5E9" stroke-width="1"/>
+<text x="500.7" y="421.0" font-size="16" fill="#506575" text-anchor="middle" font-weight="400">700k</text>
+<path d="M609.8 394.0L609.8 400.0" stroke="#DCE5E9" stroke-width="1"/>
+<text x="609.8" y="421.0" font-size="16" fill="#506575" text-anchor="middle" font-weight="400">850k</text>
+<path d="M719.0 394.0L719.0 400.0" stroke="#DCE5E9" stroke-width="1"/>
+<text x="719.0" y="421.0" font-size="16" fill="#506575" text-anchor="middle" font-weight="400">1M</text>
+<text x="392.0" y="454.0" font-size="17" fill="#506575" text-anchor="middle" font-weight="400">Cumulative training attempts per policy</text>
+<polyline fill="none" stroke="#2860B2" stroke-width="3" points="64.0,252.8 100.4,223.0 136.8,217.6 173.2,207.1 209.6,231.4 245.9,216.6 282.3,207.6 318.7,207.9 355.1,191.8 391.5,187.0 427.9,181.2 464.3,178.8 500.7,194.5 537.1,175.9 573.4,184.1 609.8,187.8 646.2,189.6 682.6,176.0 719.0,193.1"/>
+<circle cx="64.0" cy="252.8" r="3.7" fill="#2860B2"/>
+<circle cx="100.4" cy="223.0" r="3.7" fill="#2860B2"/>
+<circle cx="136.8" cy="217.6" r="3.7" fill="#2860B2"/>
+<circle cx="173.2" cy="207.1" r="3.7" fill="#2860B2"/>
+<circle cx="209.6" cy="231.4" r="3.7" fill="#2860B2"/>
+<circle cx="245.9" cy="216.6" r="3.7" fill="#2860B2"/>
+<circle cx="282.3" cy="207.6" r="3.7" fill="#2860B2"/>
+<circle cx="318.7" cy="207.9" r="3.7" fill="#2860B2"/>
+<circle cx="355.1" cy="191.8" r="3.7" fill="#2860B2"/>
+<circle cx="391.5" cy="187.0" r="3.7" fill="#2860B2"/>
+<circle cx="427.9" cy="181.2" r="3.7" fill="#2860B2"/>
+<circle cx="464.3" cy="178.8" r="3.7" fill="#2860B2"/>
+<circle cx="500.7" cy="194.5" r="3.7" fill="#2860B2"/>
+<circle cx="537.1" cy="175.9" r="3.7" fill="#2860B2"/>
+<circle cx="573.4" cy="184.1" r="3.7" fill="#2860B2"/>
+<circle cx="609.8" cy="187.8" r="3.7" fill="#2860B2"/>
+<circle cx="646.2" cy="189.6" r="3.7" fill="#2860B2"/>
+<circle cx="682.6" cy="176.0" r="3.7" fill="#2860B2"/>
+<circle cx="719.0" cy="193.1" r="3.7" fill="#2860B2"/>
+<path d="M730.0 193.1L749.0 193.1" stroke="#2860B2" stroke-width="2"/>
+<text x="759.0" y="199.1" font-size="18" fill="#2860B2" text-anchor="start" font-weight="600">Ironclad</text>
+<text x="928.0" y="199.1" font-size="18" fill="#172E3A" text-anchor="end" font-weight="600">14.48</text>
+<polyline fill="none" stroke="#B45309" stroke-width="3" points="64.0,298.3 100.4,292.2 136.8,274.4 173.2,259.7 209.6,257.8 245.9,242.5 282.3,273.4 318.7,255.2 355.1,242.3 391.5,231.9 427.9,240.0 464.3,226.0 500.7,234.3 537.1,229.7 573.4,222.6 609.8,233.7 646.2,219.4 682.6,212.2 719.0,224.8"/>
+<circle cx="64.0" cy="298.3" r="3.7" fill="#B45309"/>
+<circle cx="100.4" cy="292.2" r="3.7" fill="#B45309"/>
+<circle cx="136.8" cy="274.4" r="3.7" fill="#B45309"/>
+<circle cx="173.2" cy="259.7" r="3.7" fill="#B45309"/>
+<circle cx="209.6" cy="257.8" r="3.7" fill="#B45309"/>
+<circle cx="245.9" cy="242.5" r="3.7" fill="#B45309"/>
+<circle cx="282.3" cy="273.4" r="3.7" fill="#B45309"/>
+<circle cx="318.7" cy="255.2" r="3.7" fill="#B45309"/>
+<circle cx="355.1" cy="242.3" r="3.7" fill="#B45309"/>
+<circle cx="391.5" cy="231.9" r="3.7" fill="#B45309"/>
+<circle cx="427.9" cy="240.0" r="3.7" fill="#B45309"/>
+<circle cx="464.3" cy="226.0" r="3.7" fill="#B45309"/>
+<circle cx="500.7" cy="234.3" r="3.7" fill="#B45309"/>
+<circle cx="537.1" cy="229.7" r="3.7" fill="#B45309"/>
+<circle cx="573.4" cy="222.6" r="3.7" fill="#B45309"/>
+<circle cx="609.8" cy="233.7" r="3.7" fill="#B45309"/>
+<circle cx="646.2" cy="219.4" r="3.7" fill="#B45309"/>
+<circle cx="682.6" cy="212.2" r="3.7" fill="#B45309"/>
+<circle cx="719.0" cy="224.8" r="3.7" fill="#B45309"/>
+<path d="M730.0 224.8L749.0 224.8" stroke="#B45309" stroke-width="2"/>
+<text x="759.0" y="230.8" font-size="18" fill="#B45309" text-anchor="start" font-weight="600">Silent</text>
+<text x="928.0" y="230.8" font-size="18" fill="#172E3A" text-anchor="end" font-weight="600">13.46</text>
+<polyline fill="none" stroke="#047565" stroke-width="3" points="64.0,224.6 100.4,210.6 136.8,198.0 173.2,188.4 209.6,178.8 245.9,175.7 282.3,159.5 318.7,153.8 355.1,156.2 391.5,172.6 427.9,155.3 464.3,170.1 500.7,141.6 537.1,164.2 573.4,153.0 609.8,170.8 646.2,166.9 682.6,152.8 719.0,149.3"/>
+<circle cx="64.0" cy="224.6" r="3.7" fill="#047565"/>
+<circle cx="100.4" cy="210.6" r="3.7" fill="#047565"/>
+<circle cx="136.8" cy="198.0" r="3.7" fill="#047565"/>
+<circle cx="173.2" cy="188.4" r="3.7" fill="#047565"/>
+<circle cx="209.6" cy="178.8" r="3.7" fill="#047565"/>
+<circle cx="245.9" cy="175.7" r="3.7" fill="#047565"/>
+<circle cx="282.3" cy="159.5" r="3.7" fill="#047565"/>
+<circle cx="318.7" cy="153.8" r="3.7" fill="#047565"/>
+<circle cx="355.1" cy="156.2" r="3.7" fill="#047565"/>
+<circle cx="391.5" cy="172.6" r="3.7" fill="#047565"/>
+<circle cx="427.9" cy="155.3" r="3.7" fill="#047565"/>
+<circle cx="464.3" cy="170.1" r="3.7" fill="#047565"/>
+<circle cx="500.7" cy="141.6" r="3.7" fill="#047565"/>
+<circle cx="537.1" cy="164.2" r="3.7" fill="#047565"/>
+<circle cx="573.4" cy="153.0" r="3.7" fill="#047565"/>
+<circle cx="609.8" cy="170.8" r="3.7" fill="#047565"/>
+<circle cx="646.2" cy="166.9" r="3.7" fill="#047565"/>
+<circle cx="682.6" cy="152.8" r="3.7" fill="#047565"/>
+<circle cx="719.0" cy="149.3" r="3.7" fill="#047565"/>
+<path d="M730.0 149.3L749.0 149.3" stroke="#047565" stroke-width="2"/>
+<text x="759.0" y="155.3" font-size="18" fill="#047565" text-anchor="start" font-weight="600">Defect</text>
+<text x="928.0" y="155.3" font-size="18" fill="#172E3A" text-anchor="end" font-weight="600">15.89</text>
+<polyline fill="none" stroke="#834594" stroke-width="3" points="64.0,335.5 100.4,333.5 136.8,332.4 173.2,374.8 209.6,351.9 245.9,355.1 282.3,337.6 318.7,354.1 355.1,337.5 391.5,332.3 427.9,315.1 464.3,328.8 500.7,322.8 537.1,317.4 573.4,304.3 609.8,317.1 646.2,312.8 682.6,313.1 719.0,304.2"/>
+<circle cx="64.0" cy="335.5" r="3.7" fill="#834594"/>
+<circle cx="100.4" cy="333.5" r="3.7" fill="#834594"/>
+<circle cx="136.8" cy="332.4" r="3.7" fill="#834594"/>
+<circle cx="173.2" cy="374.8" r="3.7" fill="#834594"/>
+<circle cx="209.6" cy="351.9" r="3.7" fill="#834594"/>
+<circle cx="245.9" cy="355.1" r="3.7" fill="#834594"/>
+<circle cx="282.3" cy="337.6" r="3.7" fill="#834594"/>
+<circle cx="318.7" cy="354.1" r="3.7" fill="#834594"/>
+<circle cx="355.1" cy="337.5" r="3.7" fill="#834594"/>
+<circle cx="391.5" cy="332.3" r="3.7" fill="#834594"/>
+<circle cx="427.9" cy="315.1" r="3.7" fill="#834594"/>
+<circle cx="464.3" cy="328.8" r="3.7" fill="#834594"/>
+<circle cx="500.7" cy="322.8" r="3.7" fill="#834594"/>
+<circle cx="537.1" cy="317.4" r="3.7" fill="#834594"/>
+<circle cx="573.4" cy="304.3" r="3.7" fill="#834594"/>
+<circle cx="609.8" cy="317.1" r="3.7" fill="#834594"/>
+<circle cx="646.2" cy="312.8" r="3.7" fill="#834594"/>
+<circle cx="682.6" cy="313.1" r="3.7" fill="#834594"/>
+<circle cx="719.0" cy="304.2" r="3.7" fill="#834594"/>
+<path d="M730.0 304.2L749.0 304.2" stroke="#834594" stroke-width="2"/>
+<text x="759.0" y="310.2" font-size="18" fill="#834594" text-anchor="start" font-weight="600">Watcher</text>
+<text x="928.0" y="310.2" font-size="18" fill="#172E3A" text-anchor="end" font-weight="600">10.90</text>
+</g>
+</svg>

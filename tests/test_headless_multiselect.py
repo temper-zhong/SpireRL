@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from headless_multiselect import FIXED_DISCARD, GuardedEnv
+from spirerl.multiselect import FIXED_DISCARD, GuardedEnv
 
 
 CHOOSE, CONFIRM = 81, 145

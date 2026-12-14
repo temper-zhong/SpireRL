@@ -1,13 +1,13 @@
-"""遍历机智: selective combat lookahead for the native simulator."""
+"""Selective combat lookahead for the native simulator."""
 
 from collections import Counter
 
 import numpy as np
 
-from headless_multiselect import GuardedEnv
+from spirerl.multiselect import GuardedEnv
 
 
-NAME = '遍历机智'
+NAME = 'Selective combat lookahead'
 PLAYER_NORMAL = 1  # InputState in observation schema 3
 
 # These cards have no draw, scaling, stance or status effects of their own.

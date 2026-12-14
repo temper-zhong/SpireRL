@@ -1,4 +1,4 @@
-"""Read-only machine/game preflight for the Slay the Spire 1 AI project.
+"""Read-only machine/game preflight for SpireRL.
 
 Does not launch the game, change Steam files, subscribe to mods, or train a model.
 Usage: python scripts/doctor.py --hash-game --output artifacts/environment_report.json
@@ -9,6 +9,7 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import os
 import platform
 import re
 import shutil
@@ -57,11 +58,20 @@ def inspect_mods(workshop):
     return found
 
 
-def inspect_project(hash_game=False, probe_torch=False):
+def game_paths(config):
+    local = ROOT / 'project.local.json'
+    settings = json.loads(local.read_bytes()) if local.is_file() else config
+    steamapps = Path(os.environ.get('ProgramFiles(x86)', 'C:/Program Files (x86)')) / 'Steam/steamapps'
+    game = Path(settings.get('game_directory', steamapps / 'common/SlayTheSpire'))
+    workshop = Path(settings.get('workshop_directory', steamapps / 'workshop/content' / str(config['steam_app_id'])))
+    return game, workshop
+
+
+def inspect_project(hash_game=False, probe_torch=False, worker_root=ROOT):
     config = json.loads((ROOT / 'project.json').read_text(encoding='utf-8'))
-    game = Path(config['game_directory'])
+    game, workshop = game_paths(config)
     jar = game / 'desktop-1.0.jar'
-    mods = inspect_mods(Path(config['workshop_directory']))
+    mods = inspect_mods(workshop)
     mod_names = ' '.join(str(m.get(key, '')) for m in mods for key in ('filename', 'modid', 'name')).lower()
     requirements = {
         'game_jar': jar.is_file(),
@@ -69,7 +79,7 @@ def inspect_project(hash_game=False, probe_torch=False):
         'mod_the_spire': any(m['filename'].lower() == 'modthespire.jar' for m in mods),
         'base_mod': 'basemod' in mod_names,
         'communication_mod': ('communicationmod' in mod_names or 'communication mod' in mod_names
-                              or (ROOT / 'runtime/game/mods/CommunicationMod.jar').is_file()),
+                              or (worker_root / 'runtime/game/mods/CommunicationMod.jar').is_file()),
     }
     python_packages = {name: importlib.util.find_spec(name) is not None
                        for name in ('numpy', 'torch', 'gymnasium', 'matplotlib', 'psutil')}
@@ -80,8 +90,8 @@ def inspect_project(hash_game=False, probe_torch=False):
         'python': {'executable': sys.executable, 'version': platform.python_version(), 'packages': python_packages},
         'gpu': gpu, 'requirements': requirements, 'installed_mods': mods,
         'compiler_tools': {name: shutil.which(name) for name in ('cmake', 'cl', 'g++', 'ninja')},
-        'training_started': bool(config.get('status', {}).get('training_started')),
-        'checkpoint_exists': (ROOT / 'checkpoints/policy.pt').is_file(),
+        'training_started': (worker_root / 'artifacts/training_seed_cursor.json').is_file(),
+        'checkpoint_exists': (worker_root / 'checkpoints/policy.pt').is_file(),
         'notes': [
             'This is an installation report, not evidence of model training or game-playing performance.',
             'Additional gameplay mods must not be enabled in the standard-rule training experiment.',
@@ -105,8 +115,9 @@ def main():
     parser.add_argument('--hash-game', action='store_true')
     parser.add_argument('--probe-torch', action='store_true')
     parser.add_argument('--output', type=Path)
+    parser.add_argument('--worker-root', type=Path, default=ROOT)
     args = parser.parse_args()
-    report = inspect_project(args.hash_game, args.probe_torch)
+    report = inspect_project(args.hash_game, args.probe_torch, args.worker_root)
     if args.output:
         destination = args.output if args.output.is_absolute() else ROOT / args.output
         destination.parent.mkdir(parents=True, exist_ok=True)

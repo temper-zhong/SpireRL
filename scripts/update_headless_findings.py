@@ -231,7 +231,7 @@ def render(run, training, evaluation):
 
 
 def refresh_block(marker, block):
-    current = LOG.read_text(encoding='utf-8')
+    current = LOG.read_text(encoding='utf-8') if LOG.exists() else '# SpireRL · 本地训练日记\n'
     first, last = f'<!-- {marker}:start -->', f'<!-- {marker}:end -->'
     if first in current:
         offset = current.index(first)

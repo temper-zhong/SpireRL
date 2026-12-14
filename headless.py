@@ -155,7 +155,7 @@ def training_environment(native, config, num_envs, seed_base, history, *, multis
                         start_share=start_share, start_max=start_max, thin_share=thin_share)
     env.reset(list(range(seed_base, seed_base + num_envs)))
     if multiselect_guard:
-        from headless_multiselect import GuardedEnv
+        from spirerl.multiselect import GuardedEnv
         env = GuardedEnv(native, env, fixed_discard_adjustment_limit=config.get('fixed_discard_adjustment_limit'))
     curriculum = {'start_share': start_share, 'start_max': start_max, 'thin_share': thin_share}
     recorded = SeedRecordingEnv(env, history, curriculum if start_share or thin_share else None)
@@ -169,9 +169,9 @@ def rollout(env, trainer, horizon, global_offset, stop_requested, reward=None, e
     import torch
 
     from external.AscensionAI.scripts.ppo_model import GameBuffer
-    from headless_rewards import smoke_bomb_uses
+    from spirerl.rewards import smoke_bomb_uses
     if reward is None:
-        from headless_rewards import baseline
+        from spirerl.rewards import baseline
         reward = baseline
 
     n, obs_size = env.obs.shape
@@ -248,7 +248,7 @@ def rollout(env, trainer, horizon, global_offset, stop_requested, reward=None, e
 
 def make_trainer(native, checkpoint, *, encoder=None, device='cpu', character=None, resume_training=False):
     import torch
-    from headless_policy import HeadlessTrainer
+    from spirerl.policy import HeadlessTrainer
 
     torch.set_num_threads(1)
     if device == 'auto':
@@ -261,7 +261,7 @@ def make_trainer(native, checkpoint, *, encoder=None, device='cpu', character=No
 
 def update_ppo(trainer, batch):
     import numpy as np
-    from headless_ppo import update_rollout, validate_rollout
+    from spirerl.ppo import update_rollout, validate_rollout
 
     if trainer.device.type == 'cuda' and trainer.bc_obs_t is None:
         stats = update_rollout(trainer, batch)

@@ -6,11 +6,11 @@ import unittest
 import numpy as np
 
 from headless import simulator
-from headless_live import LiveBridge
+from spirerl.live import LiveBridge
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from evaluate_headless_live import game_seed
-from game_seeds import configure_evaluation
+from spirerl.game_seeds import configure_evaluation
 import json
 import tempfile
 from types import SimpleNamespace

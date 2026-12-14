@@ -19,7 +19,7 @@ from zipfile import ZipFile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from fleet import worker_roots
-from game_seeds import game_seed, check_game_seed
+from spirerl.game_seeds import game_seed, check_game_seed
 from spire import python_executable
 from supervisor import ProjectLock, atomic_json, read_json
 
@@ -118,7 +118,7 @@ def live_child(report):
     import torch
 
     from headless import make_trainer, simulator
-    from headless_live import LiveBridge
+    from spirerl.live import LiveBridge
     from headless_reward_ab import summarize
 
     state = read_json(report)

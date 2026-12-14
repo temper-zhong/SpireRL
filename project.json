@@ -1,9 +1,7 @@
 {
-  "name": "slay-the-spire-ai",
+  "name": "SpireRL",
   "game": "Slay the Spire 1",
   "steam_app_id": 646570,
-  "game_directory": "E:/steam/steamapps/common/SlayTheSpire",
-  "workshop_directory": "E:/steam/steamapps/workshop/content/646570",
   "backend": "communicationmod",
   "initial_experiment": {
     "character": "IRONCLAD",
@@ -13,20 +11,6 @@
     "training_seed_start": 10000000,
     "evaluation_seed_start": 20000000,
     "evaluation_games": 100
-  },
-  "suggested_training_pipeline": [
-    "validate game-state and legal-action interface",
-    "evaluate a heuristic baseline on fixed seeds",
-    "collect demonstrations and behavior-clone a small policy",
-    "fine-tune with masked PPO",
-    "evaluate checkpoint on the same held-out seed panel"
-  ],
-  "status": {
-    "project_created": true,
-    "training_started": true,
-    "trained_checkpoint_available": true,
-    "reason": "Bounded first experiment completed; larger-scale training and evaluation remain.",
-    "initial_training_completed": true
   },
   "upstream": {
     "repository": "https://github.com/JustinoChan/AscensionAI",

@@ -107,7 +107,7 @@ class CpuRolloutPolicy:
         return [p for m in (policy.shared, policy.policy_head, policy.value_head) for p in m.parameters()]
 
     def _refresh_lookups(self):
-        from headless_policy import EntityFeatures
+        from spirerl.policy import EntityFeatures
 
         for module in self.shared.modules():
             if isinstance(module, EntityFeatures):
@@ -147,8 +147,8 @@ class CpuRolloutPolicy:
 class SearchTeacher:
     def __init__(self, native, trainer, reward, config, settings, *, rollout_policy=None):
         import numpy as np
-        from headless_policy import predict_head
-        from headless_traversal import TraversalPolicy
+        from spirerl.policy import predict_head
+        from spirerl.traversal import TraversalPolicy
 
         self.np = np
         self.trainer = trainer
@@ -271,7 +271,7 @@ def train(directory, name):
     from headless import check_policy, make_trainer, rollout, save_checkpoint, simulator, training_environment, update_ppo
     from headless_reward_ab import evaluate, summarize
     from headless_reward_fleet import evaluation_panel
-    from headless_rewards import get_reward
+    from spirerl.rewards import get_reward
     from seed_history import SeedHistory, count_closed_records
 
     manifest = load(directory / 'manifest.json')

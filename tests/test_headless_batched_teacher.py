@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 import torch
 
-from headless_traversal import TraversalPolicy
+from spirerl.traversal import TraversalPolicy
 from scripts.headless_search_fleet import SETTINGS, SearchTeacher
 
 
@@ -43,7 +43,7 @@ class BatchedTeacherTests(unittest.TestCase):
             settings.pop('teacher_batch_size', None)
         else:
             settings['teacher_batch_size'] = size
-        with patch('headless_traversal.TraversalPolicy', ControlledPlanner):
+        with patch('spirerl.traversal.TraversalPolicy', ControlledPlanner):
             return SearchTeacher(native, trainer, None, {}, settings)
 
     @staticmethod

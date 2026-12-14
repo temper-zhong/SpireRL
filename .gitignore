@@ -1,5 +1,8 @@
 .venv/
 /.venv-cuda/
+/.pytest_cache/
+/*.cmd
+/*.ps1
 /slay-the-spire-ai-ab/
 __pycache__/
 .ipynb_checkpoints/
@@ -14,6 +17,9 @@ artifacts/
 **/reports/*
 !**/reports/.gitkeep
 /FIRST_RUN_ZH.md
+/project.local.json
+/docs/development_log_zh.md
+/docs/.development_log_zh.md.findings.tmp
 *.jar
 *.class
 *.pt

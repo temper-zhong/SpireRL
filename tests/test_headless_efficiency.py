@@ -10,7 +10,7 @@ import torch
 
 from external.AscensionAI.scripts.ppo_model import GameBuffer, PPOTrainer
 from headless import ATTENTIVE, make_trainer, rollout, simulator, training_environment
-from headless_ppo import update_rollout
+from spirerl.ppo import update_rollout
 from scripts import headless_reward_ab as evaluation
 from scripts.headless_search_fleet import CpuRolloutPolicy
 from seed_history import SeedHistory

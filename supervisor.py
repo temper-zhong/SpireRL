@@ -71,6 +71,16 @@ class ProjectLock:
             self.handle.close()
 
 
+def matches_worker(command, script, root):
+    root = Path(root).resolve()
+    arguments = [os.path.normcase(os.path.normpath(arg)) for arg in command]
+    if '--worker-root' not in arguments:
+        return os.path.normcase(str(root / script)) in arguments
+    index = arguments.index('--worker-root')
+    return (index > 0 and arguments[index - 1] == os.path.normcase(str(ROOT / script))
+            and index + 1 < len(arguments) and arguments[index + 1] == os.path.normcase(str(root)))
+
+
 def supervisor_status(root=ROOT):
     import psutil
     root = Path(root)
@@ -78,9 +88,8 @@ def supervisor_status(root=ROOT):
     alive = False
     try:
         process = psutil.Process(int(state.get('pid', -1)))
-        expected = os.path.normcase(str(root / 'supervisor.py'))
-        command = [os.path.normcase(os.path.normpath(arg)) for arg in process.cmdline()]
-        alive = expected in command and abs(process.create_time() - state['process_created_at']) < 1
+        alive = (matches_worker(process.cmdline(), 'supervisor.py', root)
+                 and abs(process.create_time() - state['process_created_at']) < 1)
     except (psutil.Error, ValueError, KeyError, TypeError):
         pass
     return {**state, 'alive': alive,
@@ -103,7 +112,7 @@ def start_background(batch_games=10, root=ROOT):
     from spire import python_executable
     python = python_executable(root)
     with (root / 'logs' / 'supervisor_bootstrap.log').open('a', encoding='utf-8') as log:
-        process = subprocess.Popen([str(python), str(root / 'supervisor.py'),
+        process = subprocess.Popen([str(python), str(ROOT / 'supervisor.py'), '--worker-root', str(root.resolve()),
                                     '--batch-games', str(batch_games)], cwd=root,
                                    stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                                    creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP)
@@ -281,7 +290,7 @@ class Supervisor:
                             continue
                         self.inspect_checkpoint(recover=True)
                         active = read_json(self.root / 'artifacts' / 'active_run.json')
-                        games = spire.owned_processes()
+                        games = spire.owned_processes(self.root)
                         if games and active.get('mode') != 'train':
                             self.publish('waiting_for_other_mode')
                             self.wait(10)
@@ -294,7 +303,7 @@ class Supervisor:
                             active = spire.launch(argparse.Namespace(
                                 mode='train', resume=(self.root / 'checkpoints/policy.pt').exists(),
                                 bc_games=self.bootstrap_games, ppo_games=self.batch_games,
-                                games=2, managed=True, run_prefix='continuous'))
+                                games=2, managed=True, run_prefix='continuous'), root=self.root)
                             self.state['batch_count'] += 1
                         run_id = active['run_id']
                         started = time.time()
@@ -304,7 +313,7 @@ class Supervisor:
                         last_episode_end = started
                         self.publish('training', run_id=run_id, last_error=None)
                         reason = 'Game process exited'
-                        while not self.stop_file.exists() and spire.owned_processes():
+                        while not self.stop_file.exists() and spire.owned_processes(self.root):
                             health = read_json(self.root / 'artifacts' / 'health.json')
                             if health.get('run_id') == run_id:
                                 signature = health.get('state_digest') or (
@@ -330,7 +339,7 @@ class Supervisor:
                             self.publish('training', floor=health.get('floor'), hp=health.get('hp'),
                                          messages_received=health.get('messages_received'))
                             self.wait(5)
-                        spire.stop(request_supervisor=False)
+                        spire.stop(request_supervisor=False, root=self.root)
                         self.inspect_checkpoint(recover=True)
                         self.logger.info('Batch ended: %s', reason)
                         self.state['restart_count'] += 1
@@ -339,12 +348,12 @@ class Supervisor:
                         self.wait(min(300, 5 * 2**min(failures, 6)))
                     except Exception as error:
                         self.logger.exception('Training supervision iteration failed')
-                        spire.stop(request_supervisor=False)
+                        spire.stop(request_supervisor=False, root=self.root)
                         failures += 1
                         self.publish('retrying', last_error=str(error))
                         self.wait(min(300, 5 * 2**min(failures, 6)))
             finally:
-                spire.stop(request_supervisor=False)
+                spire.stop(request_supervisor=False, root=self.root)
                 self.publish('stopped', enabled=False, stopped_at=time.time())
                 self.logger.info('Continuous training stopped')
                 if os.name == 'nt':
@@ -352,9 +361,11 @@ class Supervisor:
 
 
 if __name__ == '__main__':
+    from fleet import worker_directory
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--worker-root', type=worker_directory, default=ROOT)
     parser.add_argument('--batch-games', type=int, default=10)
     args = parser.parse_args()
     if args.batch_games < 1:
         parser.error('batch-games must be positive')
-    Supervisor(args.batch_games).run()
+    Supervisor(args.batch_games, root=args.worker_root).run()

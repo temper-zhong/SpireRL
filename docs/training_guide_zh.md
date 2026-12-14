@@ -1,32 +1,49 @@
-# 这个模型如何学习
+# 原版游戏实况训练与评估
 
-Taxi 可以为每个离散状态保存一行 Q 值。《杀戮尖塔》的手牌、敌人、遗物、牌组和界面组合很多，因此用神经网络输出动作分布，并用价值头估计后续回报。
+[项目首页](../README.zh-CN.md) · [无头模拟器](headless.md) · [研究记录](research.zh-CN.md)
 
-游戏仍是实际的一代程序：Java 游戏经 CommunicationMod 发送状态，Python 返回指令。路线、战斗、奖励、事件与死亡由原游戏执行。
+实况实验用 CommunicationMod 接收游戏状态并发送合法指令。游戏本体执行战斗和事件，网络依据可见状态选择动作。实况协议提供的状态、动作和随机性与模拟器有差异，两个后端分别保存权重和成绩。
 
-## 首轮三个阶段
+## 准备隔离环境
 
-1. **规则基线**：规则程序玩固定种子，用于确认接口、建立比较对象，尚未训练网络。
-2. **示范与模仿学习**：规则程序玩 2 局，记录观测、选择的合法动作与掩码，网络以交叉熵损失学习模仿。
-3. **PPO**：网络在合法动作集合内采样，真实游戏反馈新的状态；奖励、优势估计和策略/价值损失用于更新网络。
+1. 在 Windows 上安装《杀戮尖塔》一代并启动一次以生成偏好设置。通过 Steam 创意工坊安装 ModTheSpire 和 BaseMod。
+2. 将仓库放在无空格、仅含 ASCII 字符的路径下。默认从 Windows 的 Program Files (x86) 下查找 Steam。使用其他游戏库时，在仓库根目录新建以下 `project.local.json` 并填入本机路径。这个文件由 Git 忽略。创意工坊目录应包含 `1605060445` 和 `1605833019`。
 
-初始网络包含两个 256 单元隐藏层，Tanh 激活。模仿学习只是热启动，不证明示范最优；少量 PPO 也不保证马上超过规则策略。
+```json
+{
+  "game_directory": "D:/SteamLibrary/steamapps/common/SlayTheSpire",
+  "workshop_directory": "D:/SteamLibrary/steamapps/workshop/content/646570"
+}
+```
 
-## 如何确认完成
+在项目根目录执行以下命令。安装程序先准备铁甲战士环境，复制游戏文件至本地 `runtime/game/`，校验原版 CommunicationMod，安装 Python 依赖并生成环境报告。
 
-工程检查：观测能被编码、动作被真实游戏接受、有实际示范数据、网络发生更新、模型能保存再读取。
+```powershell
+python scripts/setup_runtime.py
+.\.venv\Scripts\python.exe spire.py status
+```
 
-能力检查：在独立固定种子上比较平均到达楼层、第一幕首领击败率、第三幕通关率。需要足够多的局数，不能只展示一次最好成绩。
+其他角色需要先按[通信补丁说明](../mods/README.md)构建多角色 JAR。再为所需角色各执行一次安装。下例部署故障机器人，静默猎手和观者分别使用 `THE_SILENT`、`WATCHER`。
 
-首轮 `2+2` 主要检查工程链路。具体楼层和胜负写入 `artifacts/initial_training.json`，不提前假定成功结果。
+```powershell
+.\.venv\Scripts\python.exe scripts/setup_runtime.py --character DEFECT --skip-install
+.\.venv\Scripts\python.exe spire.py --worker-root characters/defect status
+```
 
-## 规则与网络
+角色目录见 [fleet.json](../fleet.json)。各角色共用根目录的 Python 入口，分别保存运行环境、存档、日志和模型。请在该角色停止运行后再更新环境。
 
-上游包含规则界面操作与机制知识，网络不是从像素和零知识开始学习。先建立可记录、可恢复、可比较的训练系统，再逐步扩大网络负责的决策范围。
+## 检查训练链路
 
-## 后续方向
+在新环境中先用规则策略检查协议，再用两局示范做行为克隆、两局在线交互做 PPO 更新。每条命令结束后再执行下一条。
 
-- 更多示范与更充分的 PPO，每隔固定更新次数评估。
-- 训练和测试种子分开，不按表现挑选测试种子。
-- 检查奖励增长是否伴随更高楼层和更多首领胜利。
-- 当前采用 CPU 小网络；实时接口稳定后可再加入独立 GPU 离线训练器，利用 RTX 4060。
+```powershell
+.\.venv\Scripts\python.exe spire.py baseline --games 2
+.\.venv\Scripts\python.exe spire.py train --bc-games 2 --ppo-games 2
+.\.venv\Scripts\python.exe spire.py status
+```
+
+检查 `artifacts/` 下的状态、`logs/` 下的游戏日志以及 `checkpoints/policy.pt`。这几局只能验证指令、采样、优化和权重保存。验证策略能力时应在独立的固定种子上对照规则策略，并同时报告楼层、到达第二幕的比例、通关和截断。
+
+## 检验模拟器策略迁移
+
+用 [evaluate_headless_live.py](../scripts/evaluate_headless_live.py) 将已训练的无头策略接入实况，具体命令见[实况迁移](headless.md#原版实况迁移)。记录模型哈希、数值种子、游戏返回的种子、无法映射的指令和缺失观测。比较两种后端时，保持角色、进阶、开局条件和种子一致，单独披露协议失败的局数。

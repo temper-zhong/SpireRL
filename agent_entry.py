@@ -18,12 +18,12 @@ import time
 import traceback
 
 ROOT = Path(__file__).resolve().parent
-UPSTREAM = ROOT / 'external' / 'AscensionAI'
 
 
 class Recorder:
-    def __init__(self, run_id, mode, max_bytes=8 * 1024 * 1024, backups=2):
-        self.directory = ROOT / 'data' / run_id
+    def __init__(self, run_id, mode, max_bytes=8 * 1024 * 1024, backups=2, *, root=None):
+        self.root = root or ROOT
+        self.directory = self.root / 'data' / run_id
         self.directory.mkdir(parents=True, exist_ok=True)
         self.path = self.directory / 'protocol.jsonl'
         self.events = self.path.open('a', encoding='utf-8', buffering=1)
@@ -82,7 +82,7 @@ class Recorder:
             self.health['updated_at'] = time.time()
             try:
                 from supervisor import atomic_json
-                atomic_json(ROOT / 'artifacts' / 'health.json', self.health)
+                atomic_json(self.root / 'artifacts' / 'health.json', self.health)
                 self.last_flush = time.time()
             except OSError:
                 self.health['recording_errors'] = self.health.get('recording_errors', 0) + 1
@@ -122,33 +122,40 @@ class RecordedStream:
         return getattr(self.stream, name)
 
 
-def main():
+def parse_args():
+    from fleet import worker_directory
     parser = argparse.ArgumentParser()
+    parser.add_argument('--worker-root', type=worker_directory, default=ROOT)
     parser.add_argument('--mode', choices=['train', 'baseline', 'evaluate'], required=True)
     parser.add_argument('--run-id', required=True)
     parser.add_argument('--bc-games', type=int, default=2)
     parser.add_argument('--ppo-games', type=int, default=2)
     parser.add_argument('--games', type=int, default=2)
     parser.add_argument('--resume', action='store_true')
-    args = parser.parse_args()
+    return parser.parse_args()
+
+
+def main(args):
+    root = args.worker_root
+    upstream = root / 'external' / 'AscensionAI'
     if min(args.bc_games, args.ppo_games, args.games) < 1:
         raise ValueError('Game counts must be positive; zero is unlimited in the upstream trainer')
-    recorder = Recorder(args.run_id, args.mode)
+    recorder = Recorder(args.run_id, args.mode, root=root)
     sys.stdin = RecordedStream(sys.stdin, recorder, 'from_game')
     sys.stdout = RecordedStream(sys.stdout, recorder, 'to_game')
-    sys.path[:0] = [str(UPSTREAM / 'scripts'), str(UPSTREAM),
-                    str(UPSTREAM / 'external' / 'spirecomm')]
-    os.chdir(UPSTREAM)
+    sys.path[:0] = [str(upstream / 'scripts'), str(upstream),
+                    str(upstream / 'external' / 'spirecomm')]
+    os.chdir(upstream)
     random.seed(20261209)
     import numpy as np
     np.random.seed(20261209)
     import torch
     torch.manual_seed(20261209)
     torch.set_num_threads(1)
-    config = json.loads((ROOT / 'project.json').read_text(encoding='utf-8'))
+    config = json.loads((root / 'project.json').read_text(encoding='utf-8'))
     character = config['initial_experiment']['character']
     os.environ['SPIRE_CHARACTER'] = character
-    from role_support import configure
+    from spirerl.role_support import configure
     configure(character)
     import spirecomm.communication.action as actions
     from spirecomm.spire.character import PlayerClass
@@ -169,10 +176,10 @@ def main():
         # disjoint fixed seed file. The seed is never an encoder feature.
         from seed_history import SeedHistory
 
-        seed_scope = SeedHistory(ROOT / 'data/seed_history/live', args.run_id)
+        seed_scope = SeedHistory(root / 'data/seed_history/live', args.run_id)
         original_start = actions.StartGameAction
         seed_start = config['initial_experiment']['training_seed_start']
-        cursor_path = ROOT / 'artifacts' / 'training_seed_cursor.json'
+        cursor_path = root / 'artifacts' / 'training_seed_cursor.json'
         seed_lock = threading.Lock()
         class SeededStart(original_start):
             def execute(self, coordinator):
@@ -185,24 +192,24 @@ def main():
                     seed_scope.append([str(self.seed)])
                     super().execute(coordinator)
         actions.StartGameAction = SeededStart
-        script = UPSTREAM / 'scripts' / 'train_bc_ppo.py'
+        script = upstream / 'scripts' / 'train_bc_ppo.py'
         sys.argv = [str(script), '--bc-games', str(args.bc_games), '--ppo-games', str(args.ppo_games),
                     '--bc-epochs', '10', '--games-per-update', '1', '--save-every', '1',
-                    '--save', str(ROOT / 'checkpoints' / 'policy.pt'),
-                    '--demo-save', str(ROOT / 'data' / 'bc_demonstrations.npz'),
-                    '--bc-checkpoint', str(ROOT / 'checkpoints' / 'bc_progress.npz')]
+                    '--save', str(root / 'checkpoints' / 'policy.pt'),
+                    '--demo-save', str(root / 'data' / 'bc_demonstrations.npz'),
+                    '--bc-checkpoint', str(root / 'checkpoints' / 'bc_progress.npz')]
         if args.resume:
-            sys.argv += ['--resume', str(ROOT / 'checkpoints' / 'policy.pt')]
+            sys.argv += ['--resume', str(root / 'checkpoints' / 'policy.pt')]
     else:
-        from game_seeds import configure_evaluation
+        from spirerl.game_seeds import configure_evaluation
         from spirecomm.spire.game import Game
         configure_evaluation(actions, Game, recorder.directory / 'evaluation_seeds.json')
-        script = UPSTREAM / 'scripts' / 'eval_model.py'
-        sys.argv = [str(script), '--games', str(args.games), '--seed-file', str(ROOT / 'seeds' / 'eval_100.txt'),
+        script = upstream / 'scripts' / 'eval_model.py'
+        sys.argv = [str(script), '--games', str(args.games), '--seed-file', str(root / 'seeds' / 'eval_100.txt'),
                     '--run-tag', args.run_id, '--net-arch', '256,256', '--activation', 'tanh',
-                    '--log-file', str(ROOT / 'logs' / f'{args.run_id}.log')]
+                    '--log-file', str(root / 'logs' / f'{args.run_id}.log')]
         sys.argv += (['--policy', 'heuristic'] if args.mode == 'baseline' else
-                     ['--model', str(ROOT / 'checkpoints' / 'policy.pt')])
+                     ['--model', str(root / 'checkpoints' / 'policy.pt')])
     with seed_scope:
         runpy.run_path(str(script), run_name='__main__')
     recorder.health['process_completed'] = True
@@ -211,10 +218,11 @@ def main():
 
 
 if __name__ == '__main__':
+    arguments = parse_args()
     try:
-        main()
+        main(arguments)
     except BaseException:
-        (ROOT / 'logs').mkdir(exist_ok=True)
-        with (ROOT / 'logs' / 'agent_failure.log').open('a', encoding='utf-8') as handle:
+        (arguments.worker_root / 'logs').mkdir(exist_ok=True)
+        with (arguments.worker_root / 'logs' / 'agent_failure.log').open('a', encoding='utf-8') as handle:
             handle.write(traceback.format_exc() + '\n')
         raise

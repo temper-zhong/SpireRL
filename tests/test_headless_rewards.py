@@ -2,7 +2,7 @@ import unittest
 
 import numpy as np
 
-from headless_rewards import baseline, v2, smoke_bomb_uses
+from spirerl.rewards import baseline, v2, smoke_bomb_uses
 from types import SimpleNamespace
 
 

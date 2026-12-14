@@ -1,25 +1,29 @@
-# 更新记录
+# Changelog · 版本更新
 
-## 待发布
+[English](README.md) · [简体中文](README.zh-CN.md) · [Research](docs/research.md) · [研究记录](docs/research.zh-CN.md) · [Git history](https://github.com/temper-zhong/SpireRL/commits/main/)
 
-此处预留下一次更新。已完成的改动按开发日期从早到晚排列，实验过程与数据见[开发日志](docs/development_log_zh.md)。
+Milestones are listed by development date, oldest first. Dates do not imply tagged releases.
 
-## 2026-12-11
+## 2026-12-11 · Four-character training / 四角色训练
 
-- 首次公开四角色实况训练源码和测试。游戏资源、依赖副本、模型和实验附件保留在本机。
-- 接入无头模拟器、并行 PPO、奖励 A/B 对照和逐局种子记录。四角色日常训练默认使用无头后端，实况入口保留 `--backend live`。
+- Published the live training pipeline and tests. Added headless PPO, reward comparisons and per-episode seed tracking.
+- 公开四角色实况训练与测试，接入无头模拟器、并行 PPO、奖励对照和逐局种子记录。
 
-## 2026-12-12
+## 2026-12-12 · Evaluation protocol / 评估协议
 
-- 六路训练按每路新增约 5 万局保存节点、核对种子并评估。静默猎手 A 从累计 83,003 局续训，固定张数弃牌达到 5 次调整后只允许补选和确认。
-- 加入战斗前瞻搜索与故障机器人学习率对照。[查看实验设计和结果](docs/development_log_zh.md#2026-12-12-六路续训与对照实验)。
+- Added fixed-seed evaluations at roughly 50,000-attempt intervals, a limit on repeated discard adjustments for Silent and combat lookahead.
+- 六组策略约每新增 5 万次训练尝试做一次固定种子评估。限制静默猎手在固定张数弃牌时的反复调整，引入战斗前瞻搜索。
 
-## 2026-12-13
+## 2026-12-13 · Training diagnostics / 训练诊断
 
-- 三组学习率实验各完成 50 万次训练尝试。新增[本地中文看板](dashboard/)，可查看训练进度、固定种子评估和 PPO 指标。
+- Completed three Defect learning-rate runs of 500,000 attempts each. Added a [local dashboard](dashboard/) for progress, evaluations and PPO diagnostics.
+- 完成故障机器人三组学习率实验，每组训练 50 万次。新增本地看板，展示训练进度、固定种子评估和 PPO 指标。
 
-## 2026-12-14
+## 2026-12-14 · Search and distillation / 搜索与蒸馏
 
-- 首轮六路实验各完成 100 万次训练尝试，最终节点在 42,000 局固定种子评估中通关 0 局。
-- 新增结构化观测、注意力策略、搜索示范蒸馏和六路在线搜索训练。实况评估将数值种子转换成游戏令牌并校验返回值。
-- 优化 CPU 采样与 CUDA 更新，加入批量搜索和可选的 C++ 特征处理。[查看性能对照与验证范围](docs/development_log_zh.md#2026-12-14-从固定评估到在线搜索)。
+- Completed the six-arm reward study at one million attempts per arm. Published the [19-checkpoint series](docs/experiments/checkpoints.json) and [matched search timings](docs/experiments/teacher_batching.json).
+- Added a shared attention encoder with separate actor and critic networks, online search distillation, batched teacher queries and optional native features. The live evaluator checks the seed returned by the game.
+- Renamed the project **SpireRL**. Shared the policy and training modules across workers. Use `spire.py --worker-root characters/defect status` for a single live worker or `fleet.py status --backend headless` for the simulator fleet.
+- 六组奖励实验各完成 100 万次训练尝试，公开 19 个检查点的学习曲线、角色对照和批量搜索配对数据。
+- 新增共享注意力编码器与独立策略、价值主干，支持在线搜索蒸馏、批量教师调度和可选原生特征处理。实况评估核对游戏返回的种子。
+- 项目更名为 **SpireRL**。各角色共用训练代码，保留独立配置和种子。公开文档分为双语研究记录、复现指南和版本更新，详细运行日记保留在本地。

@@ -20,9 +20,9 @@ from headless import (
     CHECKPOINT, MAX_EPISODE_STEPS, NUM_ENVS, ROLLOUT_STEPS, check_policy, make_trainer, rollout,
     save_checkpoint, simulator, training_environment, update_ppo,
 )
-from headless_multiselect import GuardedEnv
-from headless_policy import predict_head
-from headless_rewards import get_reward
+from spirerl.multiselect import GuardedEnv
+from spirerl.policy import predict_head
+from spirerl.rewards import get_reward
 from seed_history import SeedHistory
 from supervisor import atomic_json, read_json
 

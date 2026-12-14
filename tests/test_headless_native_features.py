@@ -8,7 +8,7 @@ import numpy as np
 import torch
 
 from headless import ATTENTIVE, make_trainer, simulator
-from headless_policy import predict_head
+from spirerl.policy import predict_head
 from scripts.headless_search_fleet import CpuRolloutPolicy, feature_backend
 
 

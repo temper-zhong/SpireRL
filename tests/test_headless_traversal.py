@@ -5,8 +5,8 @@ from unittest.mock import Mock
 import numpy as np
 
 from headless import simulator
-from headless_rewards import baseline
-from headless_traversal import TraversalPolicy
+from spirerl.rewards import baseline
+from spirerl.traversal import TraversalPolicy
 
 
 class Battle:

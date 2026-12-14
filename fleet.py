@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
-import subprocess
 import time
 
 ROOT = Path(__file__).resolve().parent
@@ -22,6 +21,13 @@ def worker_roots(root=ROOT):
         path.relative_to(Path(root).resolve())
         result[character] = path
     return result
+
+
+def worker_directory(value):
+    directory = Path(value).resolve()
+    if directory not in worker_roots().values():
+        raise argparse.ArgumentTypeError('Worker directory must be listed in fleet.json')
+    return directory
 
 
 def status(root=ROOT):
@@ -88,10 +94,9 @@ def main():
         # Set every stop flag before terminating any game, so none can restart.
         for directory in roots.values():
             request_stop(directory)
-        from spire import python_executable
+        from spire import stop
         for directory in roots.values():
-            subprocess.run([str(python_executable(directory)), str(directory / 'spire.py'), 'stop'],
-                           cwd=directory, check=True)
+            stop(request_supervisor=False, root=directory)
     else:
         print(json.dumps(status(), ensure_ascii=False, indent=2))
 

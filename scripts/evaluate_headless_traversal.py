@@ -1,4 +1,4 @@
-"""Compare 遍历机智 with greedy play from the same headless checkpoint."""
+"""Compare selective combat lookahead with greedy play from the same headless checkpoint."""
 
 import argparse
 from datetime import datetime
@@ -9,9 +9,9 @@ import time
 
 from headless_reward_ab import evaluate, make_trainer, read_json, simulator, summarize, worker_roots
 from headless_reward_fleet import compare_episodes, evaluation_panel
-from headless_traversal import NAME, TraversalPolicy
-from headless_rewards import get_reward
-from headless_policy import predict_head
+from spirerl.traversal import NAME, TraversalPolicy
+from spirerl.rewards import get_reward
+from spirerl.policy import predict_head
 from supervisor import atomic_json
 
 

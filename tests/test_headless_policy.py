@@ -8,7 +8,7 @@ import numpy as np
 import torch
 
 from headless import ATTENTIVE, LEGACY, STRUCTURED, make_trainer, rollout, save_checkpoint, simulator, training_environment, update_ppo
-from headless_policy import ObservationFeatures, predict_head
+from spirerl.policy import ObservationFeatures, predict_head
 from scripts.headless_search_fleet import CpuRolloutPolicy, arm_settings, opening_totals, publish_progress
 from seed_history import SeedHistory
 

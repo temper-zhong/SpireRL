@@ -899,7 +899,7 @@ function render() {
   const arms = scope.flatMap((g) => g.arms);
   chartSpec = null;
   $('#heading').textContent = $('#crumb').textContent = pages[page];
-  document.title = pages[page] + ' · 尖塔训练台';
+  document.title = pages[page] + ' · SpireRL';
   document.querySelectorAll('nav [data-page]').forEach((b) => {
     b.classList.toggle('active', b.dataset.page === page);
     if (b.dataset.page === page) b.setAttribute('aria-current', 'page');

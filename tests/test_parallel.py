@@ -10,12 +10,31 @@ from unittest.mock import patch
 
 import numpy as np
 import fleet
-import role_support
+import spire
+import supervisor
+from spirerl import role_support
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class ParallelCharacterTests(unittest.TestCase):
+    def test_shared_scripts_only_match_their_own_worker(self):
+        roots = fleet.worker_roots()
+        for script in ('agent_entry.py', 'supervisor.py'):
+            for root in roots.values():
+                command = ['python', (ROOT / script).as_posix(), '--worker-root', root.as_posix()]
+                matches = [path for path in roots.values() if supervisor.matches_worker(command, script, path)]
+                self.assertEqual(matches, [root])
+                self.assertTrue(supervisor.matches_worker(['python', str(root / script)], script, root))
+                self.assertFalse(supervisor.matches_worker(command[:-1], script, root))
+
+    def test_live_workers_use_project_interpreter_and_declared_directories(self):
+        for root in fleet.worker_roots().values():
+            self.assertEqual(fleet.worker_directory(root), root)
+            self.assertEqual(spire.python_executable(root), ROOT / '.venv/Scripts/python.exe')
+        with self.assertRaises(fleet.argparse.ArgumentTypeError):
+            fleet.worker_directory(ROOT.parent)
+
     def test_roles_have_disjoint_paths_and_manifest_cannot_escape_project(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -56,7 +75,7 @@ from pathlib import Path
 import sys, tempfile, os
 root = Path.cwd()
 sys.path[:0] = [str(root/'external/AscensionAI/scripts'), str(root/'external/AscensionAI/external/spirecomm')]
-from role_support import configure, ROLE_SIZE
+from spirerl.role_support import configure, ROLE_SIZE
 character = sys.argv[1]
 expected = 717 if character == 'IRONCLAD' else ROLE_SIZE
 assert configure(character) == expected

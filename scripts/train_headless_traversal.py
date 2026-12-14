@@ -11,9 +11,9 @@ from torch.nn import functional as F
 
 from headless_reward_ab import evaluate, make_trainer, read_json, save_checkpoint, simulator, summarize, worker_roots
 from headless_reward_fleet import compare_episodes, evaluation_panel
-from headless_rewards import get_reward
-from headless_policy import predict_head
-from headless_traversal import TraversalPolicy
+from spirerl.rewards import get_reward
+from spirerl.policy import predict_head
+from spirerl.traversal import TraversalPolicy
 from supervisor import atomic_json
 
 

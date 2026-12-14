@@ -8,11 +8,11 @@ parser = argparse.ArgumentParser()
 parser.add_argument('--root', type=Path, required=True)
 args = parser.parse_args()
 root = args.root.resolve()
-sys.path[:0] = [str(root), str(root / 'external/AscensionAI/scripts'),
+sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(root / 'external/AscensionAI/scripts'),
                 str(root / 'external/AscensionAI/external/spirecomm')]
 config = json.loads((root / 'project.json').read_text(encoding='utf-8'))
 character = config['initial_experiment']['character']
-from role_support import configure
+from spirerl.role_support import configure
 configure(character)
 from spirecomm.spire.game import Game
 from obs_encoder import encode_game_state

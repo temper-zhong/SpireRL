@@ -2,9 +2,11 @@
 
 The training foundation is [JustinoChan/AscensionAI](https://github.com/JustinoChan/AscensionAI),
 MIT, copyright Justin Chan, pinned to commit `b34a2cd80088222be0a46285aee8e22aebf2ef55`.
-It is stored under `external/AscensionAI/`, including its original LICENSE and
-the bundled `spirecomm` license. The wrapper, isolated runtime, deterministic
-game-seed scheduling, protocol recordings and project control are local additions.
+[Setup](scripts/setup_runtime.py) checks it out locally under `external/AscensionAI/`
+with its original LICENSE and bundled `spirecomm` license. The [SpireRL patch](scripts/ascensionai.patch)
+adapts character handling, demonstration policies, protocol handling and checkpoint
+validation. The wrapper, isolated runtime, seed scheduling and experiment controls
+are local additions.
 
 CommunicationMod v1.2.1 is downloaded from ForgottenArbiter's official GitHub
 release and verified against SHA256

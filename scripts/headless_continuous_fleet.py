@@ -16,12 +16,13 @@ from uuid import uuid4
 
 from headless_reward_ab import ROOT, evaluate, read_json, save_checkpoint, simulator, summarize, train_branch, worker_roots
 from headless_reward_fleet import COUNT_FIELDS, PAIRED, compare_episodes, evaluation_panel
-from headless import make_trainer
+from headless import NUM_ENVS, make_trainer
 from seed_history import read_records
 from supervisor import ProjectLock, atomic_json
 
 MILESTONE_GAMES = 50_000
 EVAL_GAMES = 10_000
+UNPAIRED_EVAL_GAMES = 1_000
 SEED_BASE = 1 << 40
 SEEDS_PER_MILESTONE = 1 << 28
 SEEDS_PER_CHARACTER = 1 << 52
@@ -29,6 +30,20 @@ SEEDS_PER_CHARACTER = 1 << 52
 
 def stage_dir(directory, name, index):
     return directory / name / f'{index:06d}'
+
+
+def final_target(manifest, name):
+    return manifest.get('final_attempt_targets', {}).get(name)
+
+
+def milestone_arms(manifest, index):
+    names = []
+    for name, spec in manifest['arms'].items():
+        cap = final_target(manifest, name)
+        prior_target = spec['initial_counts']['attempted'] + (index - 1) * manifest['milestone_games']
+        if cap is None or prior_target < cap:
+            names.append(name)
+    return names
 
 
 def counts_after(prior, metrics):
@@ -48,7 +63,7 @@ def persisted(path):
     return json.loads(path.read_text(encoding='utf-8'))
 
 
-def train_forever(directory, name):
+def train_forever(directory, name, *, continuous=False):
     manifest = read_json(directory / 'manifest.json')
     spec = manifest['arms'][name]
     character = spec['character']
@@ -58,8 +73,10 @@ def train_forever(directory, name):
     config.update(tuning)
     os.environ['SPIRE_CHARACTER'] = character
     native = simulator()
-    stopped = (directory / 'stop').exists
     target_root = directory / name
+    arm_stop = target_root / 'stop'
+    stopped = lambda: (directory / 'stop').exists() or arm_stop.exists()
+    cap = None if continuous else final_target(manifest, name)
     stage_size = manifest['milestone_games']
     previous_counts = spec['initial_counts']
     previous_checkpoint = directory / spec['snapshot']
@@ -73,10 +90,12 @@ def train_forever(directory, name):
             previous_update = done['update']
             index += 1
 
-        while not stopped():
+        while not stopped() and (cap is None or previous_counts['attempted'] < cap):
             stage = stage_dir(directory, name, index)
             stage.mkdir(exist_ok=True)
             target = spec['initial_counts']['attempted'] + index * stage_size
+            if cap is not None:
+                target = min(target, cap)
             commit_file = stage / 'checkpoint.json'
             commit = persisted(commit_file)
 
@@ -103,6 +122,7 @@ def train_forever(directory, name):
                     publish_progress(target_root / 'progress.json', {
                         'phase': 'training', 'character': character, 'arm': spec['arm'], 'reward': spec['reward'],
                         **counts, 'milestone': index, 'target_attempted': target,
+                        'final_target_attempted': cap,
                         'completed_milestones': index - 1, 'milestone_attempted': counts['attempted'] - previous_counts['attempted'],
                         'end_updates': metrics['end_updates'], 'saved_attempted': commit.get('counts', resume_counts)['attempted'],
                         'heartbeat_at': time.time(), 'pid': os.getpid(),
@@ -128,10 +148,19 @@ def train_forever(directory, name):
                     atomic_json(commit_file, state)
                     commit, slot = state, candidate
 
+                games = target - resume_counts['attempted']
+                num_envs = NUM_ENVS
+                if target == cap:
+                    # A vector step can finish every environment at once. Use one for the final few games.
+                    if games < NUM_ENVS:
+                        num_envs = 1
+                    else:
+                        games -= NUM_ENVS - 1
                 trainer, _ = train_branch(
                     native, config, resume_checkpoint, stage / 'policy.pt', spec['reward'], seed,
-                    games=target - resume_counts['attempted'], multiselect_guard=True, history_dir=history_dir,
+                    games=games, num_envs=num_envs, multiselect_guard=True, history_dir=history_dir,
                     publish=progress, commit_checkpoint=checkpoint, stop_requested=stopped,
+                    learning_rate=tuning.get('learning_rate'),
                 )
                 del trainer
 
@@ -146,9 +175,20 @@ def train_forever(directory, name):
                 previous_checkpoint = directory / record['checkpoint']
                 previous_update = record['update']
                 index += 1
-        publish_progress(target_root / 'progress.json', {
-            **previous_counts, 'phase': 'stopped', 'completed_milestones': index - 1, 'heartbeat_at': time.time(),
-        })
+        reached_target = cap is not None and previous_counts['attempted'] >= cap
+        saved = {} if reached_target else persisted(stage_dir(directory, name, index) / 'checkpoint.json')
+        counts = saved.get('counts', previous_counts)
+        state = {
+            'phase': 'complete' if reached_target else 'stopped', 'character': character,
+            'arm': spec['arm'], 'reward': spec['reward'], **counts, 'saved_attempted': counts['attempted'],
+            'completed_milestones': index - 1, 'final_target_attempted': cap, 'pid': os.getpid(),
+            'end_updates': saved.get('update', previous_update), 'heartbeat_at': time.time(),
+            'checkpoint': saved.get('checkpoint', previous_checkpoint.relative_to(directory).as_posix()),
+            **tuning,
+        }
+        if reached_target:
+            atomic_json(target_root / 'target_complete.json', state)
+        publish_progress(target_root / 'progress.json', state)
 
 
 def audit_arm(directory, record):
@@ -177,47 +217,79 @@ def audit_arm(directory, record):
     return totals
 
 
+def evaluate_snapshot(native, directory, manifest, name, checkpoint, target):
+    character = manifest['arms'][name]['character']
+    role = worker_roots()[character]
+    config = read_json(role / 'project.json')['initial_experiment']
+    config.update(manifest.get('arm_options', {}).get(name, {}))
+    limit = config.get('fixed_discard_adjustment_limit')
+    count = manifest['eval_games'] if character in PAIRED else manifest.get('unpaired_eval_games', UNPAIRED_EVAL_GAMES)
+    seeds = evaluation_panel(role, config, count)
+    data_file = target / f'{name}.json'
+    previous = read_json(data_file)
+    if previous and (previous['checkpoint_sha256'] != checkpoint['checkpoint_sha256']
+                     or previous.get('fixed_discard_adjustment_limit') != limit):
+        raise RuntimeError(f'{name}: partial evaluation used a different checkpoint or discard limit')
+    episodes = previous.get('episodes', [])
+    if [row['seed'] for row in episodes] != seeds[:len(episodes)]:
+        raise RuntimeError(f'{name}: incomplete evaluation used a different seed panel')
+    if len(episodes) == count:
+        return episodes
+    os.environ['SPIRE_CHARACTER'] = character
+    trainer = make_trainer(native, directory / checkpoint['checkpoint'], character=character)
+    if trainer.total_updates != checkpoint['update']:
+        raise RuntimeError(f'{name}: evaluation checkpoint has the wrong update number')
+    for start in range(len(episodes), len(seeds), 128):
+        if (directory / 'stop').exists():
+            return None
+        episodes.extend(evaluate(native, config, trainer, seeds[start:start + 128], multiselect_guard=True))
+        atomic_json(data_file, {
+            'checkpoint_sha256': checkpoint['checkpoint_sha256'], 'fixed_discard_adjustment_limit': limit,
+            'episodes': episodes, 'metrics': summarize(episodes),
+        })
+    return episodes
+
+
 def evaluate_milestone(directory, index):
     manifest = read_json(directory / 'manifest.json')
-    target = directory / 'milestones' / f'{index:06d}_evaluation'
+    baseline = directory / 'milestones' / 'baseline_evaluation'
+    if index == 1 and not (baseline / 'summary.json').is_file():
+        evaluate_milestone(directory, 0)
+    if index:
+        target = directory / 'milestones' / f'{index:06d}_evaluation'
+        names = milestone_arms(manifest, index)
+    else:
+        target = baseline
+        names = [name for name, spec in manifest['arms'].items() if spec['character'] not in PAIRED]
     target.mkdir(exist_ok=True)
-    native = simulator()
-    evaluations = {}
-    for name, spec in manifest['arms'].items():
-        character = spec['character']
-        if character not in PAIRED:
-            continue
-        role = worker_roots()[character]
-        config = read_json(role / 'project.json')['initial_experiment']
-        checkpoint = read_json(stage_dir(directory, name, index) / 'complete.json')
-        os.environ['SPIRE_CHARACTER'] = character
-        trainer = make_trainer(native, directory / checkpoint['checkpoint'])
-        if trainer.total_updates != checkpoint['update']:
-            raise RuntimeError(f'{name}: evaluation checkpoint has the wrong update number')
-        seeds = evaluation_panel(role, config, manifest['eval_games'])
-        data_file = target / f'{name}.json'
-        previous = read_json(data_file)
-        if previous and previous['checkpoint_sha256'] != checkpoint['checkpoint_sha256']:
-            raise RuntimeError(f'{name}: partial evaluation used a different checkpoint')
-        episodes = previous.get('episodes', [])
-        if [row['seed'] for row in episodes] != seeds[:len(episodes)]:
-            raise RuntimeError(f'{name}: incomplete evaluation used a different seed panel')
-        for start in range(len(episodes), len(seeds), 128):
-            if (directory / 'stop').exists():
+    with ProjectLock(target / 'evaluation.lock'):
+        native = simulator()
+        evaluations = {}
+        for name in names:
+            if index:
+                checkpoint = read_json(stage_dir(directory, name, index) / 'complete.json')
+            else:
+                spec = manifest['arms'][name]
+                checkpoint = {
+                    'checkpoint': spec['snapshot'], 'update': spec['initial_updates'],
+                    'checkpoint_sha256': hashlib.sha256((directory / spec['snapshot']).read_bytes()).hexdigest(),
+                }
+            episodes = evaluate_snapshot(native, directory, manifest, name, checkpoint, target)
+            if episodes is None:
                 return
-            episodes.extend(evaluate(native, config, trainer, seeds[start:start + 128], multiselect_guard=True))
-            atomic_json(data_file, {
-                'checkpoint_sha256': checkpoint['checkpoint_sha256'], 'episodes': episodes, 'metrics': summarize(episodes),
-            })
-        evaluations[name] = episodes
-    atomic_json(target / 'summary.json', {
-        'phase': 'complete', 'milestone': index, 'eval_games_per_arm': manifest['eval_games'],
-        'comparisons': {character: compare_episodes(character, evaluations[f'{character}_A'], evaluations[f'{character}_B'])
-                        for character in sorted(PAIRED)},
-    })
+            evaluations[name] = episodes
+        comparisons = {
+            character: compare_episodes(character, evaluations[f'{character}_A'], evaluations[f'{character}_B'])
+            for character in sorted(PAIRED) if all(f'{character}_{arm}' in evaluations for arm in ('A', 'B'))
+        }
+        atomic_json(target / 'summary.json', {
+            'phase': 'complete', 'milestone': index, 'eval_games_per_arm': manifest['eval_games'],
+            'arm_metrics': {name: summarize(episodes) for name, episodes in evaluations.items()},
+            'comparisons': comparisons,
+        })
 
 
-def run(directory):
+def run(directory, *, evaluate_completed_milestones=True):
     manifest = read_json(directory / 'manifest.json')
     jobs = {}
     retry = {}
@@ -239,19 +311,27 @@ def run(directory):
         stopped = (directory / 'stop').exists()
         now = time.time()
         audit_error = None
+        reached_targets = {}
         for name in manifest['arms']:
+            cap = final_target(manifest, name)
+            if cap is not None:
+                done = read_json(directory / name / 'target_complete.json')
+                if done.get('final_target_attempted') == cap and done['attempted'] >= cap:
+                    reached_targets[name] = done
             process = jobs.get(name)
             if process is not None and process.poll() is not None:
                 retry[name] = now + 10
                 del jobs[name]
-            if not stopped and name not in jobs and now >= retry.get(name, 0):
+            arm_stopped = (directory / name / 'stop').exists()
+            if not stopped and not arm_stopped and name not in reached_targets and name not in jobs and now >= retry.get(name, 0):
                 jobs[name] = start(['--worker', name], directory / name / 'worker.log')
 
         while (milestone_dir / f'{next_milestone:06d}.json').is_file():
             next_milestone += 1
+        active_arms = milestone_arms(manifest, next_milestone)
         finished = {name: read_json(stage_dir(directory, name, next_milestone) / 'complete.json')
-                    for name in manifest['arms']}
-        if all(finished.values()):
+                    for name in active_arms}
+        if finished and all(finished.values()):
             try:
                 arms = {
                     name: {**data, 'new_results': audit_arm(directory, data)} for name, data in finished.items()
@@ -268,20 +348,34 @@ def run(directory):
         if evaluator is not None and evaluator.poll() is not None:
             evaluation_retry = now + (30 if evaluator.returncode else 0)
             evaluator = None
-        if not stopped and next_eval < next_milestone and evaluator is None and now >= evaluation_retry:
+        if (evaluate_completed_milestones and not stopped and next_eval < next_milestone
+                and evaluator is None and now >= evaluation_retry):
             evaluator = start(['--evaluate', str(next_eval)], milestone_dir / 'evaluation.log')
 
         states = {name: read_json(directory / name / 'progress.json') for name in manifest['arms']}
+        states.update(reached_targets)
         for name in manifest['arms']:
-            if name not in jobs and not stopped:
-                states[name] = {**states[name], 'phase': 'retrying', 'retry_at': retry.get(name)}
+            if name not in jobs and name not in reached_targets and not stopped:
+                if (directory / name / 'stop').exists():
+                    states[name] = {**states[name], 'phase': 'stopped'}
+                else:
+                    states[name] = {**states[name], 'phase': 'retrying', 'retry_at': retry.get(name)}
+        phase = 'training'
+        if stopped and not jobs:
+            phase = 'stopped'
+        elif len(reached_targets) == len(manifest['arms']) and not jobs:
+            evaluations_done = not evaluate_completed_milestones or next_eval >= next_milestone
+            if not milestone_arms(manifest, next_milestone) and evaluations_done and evaluator is None:
+                phase = 'complete'
+            else:
+                phase = 'evaluating'
         publish_progress(directory / 'summary.json', {
-            'phase': 'stopped' if stopped and not jobs else 'training',
+            'phase': phase,
             'arms': states, 'completed_milestones': next_milestone - 1, 'completed_evaluations': next_eval - 1,
             'milestone_games': manifest['milestone_games'], 'audit_error': audit_error,
             'heartbeat_at': now, 'pid': os.getpid(),
         })
-        if stopped and not jobs and evaluator is None:
+        if phase == 'complete' or (phase == 'stopped' and evaluator is None):
             return
         time.sleep(5)
 
@@ -310,6 +404,7 @@ def prepare(source, *, silent_discard_adjustment_limit=None):
         }
     manifest = {
         'source': source.name, 'arms': arms, 'milestone_games': MILESTONE_GAMES, 'eval_games': EVAL_GAMES,
+        'unpaired_eval_games': UNPAIRED_EVAL_GAMES,
         'multiselect_guard': True,
     }
     if silent_discard_adjustment_limit is not None:
@@ -327,14 +422,18 @@ def main():
     parser.add_argument('--silent-discard-adjustment-limit', type=int,
                         help='fixed-discard adjustment budget for Silent A in a new continuous run')
     parser.add_argument('--worker')
-    parser.add_argument('--evaluate', type=int)
+    parser.add_argument('--continuous', action='store_true',
+                        help='continue training past final_attempt_targets until stopped')
+    parser.add_argument('--evaluate', type=int, help='evaluate a milestone, or 0 for unpaired starting checkpoints')
     args = parser.parse_args()
-    if args.worker or args.evaluate:
+    if args.continuous and not args.worker:
+        parser.error('--continuous requires --worker')
+    if args.worker or args.evaluate is not None:
         if not args.directory:
             parser.error('workers require their experiment directory')
         directory = args.directory.resolve()
         if args.worker:
-            train_forever(directory, args.worker)
+            train_forever(directory, args.worker, continuous=args.continuous)
         else:
             evaluate_milestone(directory, args.evaluate)
         return

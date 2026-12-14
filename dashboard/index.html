@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#192b27" />
+    <title>训练总览 · 尖塔训练台</title>
+    <link rel="icon" href="/spire.svg" />
+    <link rel="stylesheet" href="/style.css" />
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <aside class="rail">
+      <div class="brand">
+        <img src="/spire.svg" alt="" />
+        <div><strong>尖塔训练台</strong><small>Slay the Spire AI</small></div>
+      </div>
+      <nav aria-label="工作台导航">
+        <button data-page="overview"><i data-icon="grid"></i>训练总览</button>
+        <button data-page="search"><i data-icon="layers"></i>新模型训练</button>
+        <button data-page="evaluation"><i data-icon="target"></i>固定种子评估</button>
+        <button data-page="diagnostics"><i data-icon="pulse"></i>PPO 诊断</button>
+      </nav>
+      <div class="rail-bottom">
+        <button id="sources">
+          <i data-icon="database"></i><span>本地数据源</span><i data-icon="chevron"></i>
+        </button>
+      </div>
+    </aside>
+    <div class="workspace">
+      <header class="topbar">
+        <div class="crumb">
+          <i data-icon="panel"></i><span>工作台</span><b>/</b><strong id="crumb">训练总览</strong>
+        </div>
+        <div class="sync">
+          <button id="auto" role="switch" aria-checked="true" title="切换 10 秒自动刷新">
+            <span class="switch"></span>自动刷新</button
+          ><span class="divider"></span
+          ><button id="refresh" title="立即刷新"><i data-icon="refresh"></i><span>刷新</span></button>
+        </div>
+      </header>
+      <main>
+        <div id="notice" role="status"></div>
+        <div class="page-head">
+          <div>
+            <h1 id="heading">训练总览</h1>
+            <p id="subtitle">正在读取本机训练报告…</p>
+          </div>
+          <div id="page-actions"></div>
+        </div>
+        <div id="content" aria-busy="true"><div class="empty">正在读取训练指标…</div></div>
+        <footer>
+          <span><i data-icon="clock"></i><span id="updated">等待读取数据</span></span
+          ><span>Slay the Spire AI</span>
+        </footer>
+      </main>
+    </div>
+    <dialog id="detail">
+      <div class="dialog-head">
+        <h2 id="dialog-title"></h2>
+        <button id="close" aria-label="关闭"><i data-icon="close"></i></button>
+      </div>
+      <div id="dialog-body"></div>
+    </dialog>
+  </body>
+</html>

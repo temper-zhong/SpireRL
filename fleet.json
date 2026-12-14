@@ -1,4 +1,5 @@
 {
+  "training_backend": "headless",
   "workers": {
     "IRONCLAD": ".",
     "THE_SILENT": "characters/silent",

@@ -1,3 +1,5 @@
+param([switch]$FeaturesOnly)
+
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $simSource = Join-Path $projectRoot 'runtime/sts_lightspeed'
@@ -26,11 +28,19 @@ $configure = @('-S', (Join-Path $PSScriptRoot 'headless_build'), '-B', $buildDir
     "-DPython_ROOT_DIR=$pythonBase", "-Dpybind11_DIR=$pybind")
 & $cmake @configure
 if ($LASTEXITCODE -ne 0) { throw 'Simulator configuration failed' }
-& $cmake --build $buildDir --parallel 6
+if ($FeaturesOnly) {
+    & $cmake --build $buildDir --target sts_features --parallel 1
+} else {
+    & $cmake --build $buildDir --parallel 6
+}
 if ($LASTEXITCODE -ne 0) { throw 'Simulator compilation failed' }
 foreach ($dll in @('libc++.dll', 'libunwind.dll', 'libwinpthread-1.dll')) {
     $source = Join-Path $compiler $dll
+    if ($FeaturesOnly -and (Test-Path -LiteralPath (Join-Path $buildDir $dll))) { continue }
     if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination $buildDir -Force }
 }
+& $python -B -c "import sys; sys.path.insert(0, sys.argv[1]); import sts_features" $buildDir
+if ($LASTEXITCODE -ne 0) { throw 'The compiled CPU feature encoder could not be imported' }
+if ($FeaturesOnly) { return }
 & $python (Join-Path $projectRoot 'headless.py') check
 if ($LASTEXITCODE -ne 0) { throw 'The compiled simulator could not be imported' }

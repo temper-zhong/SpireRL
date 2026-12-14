@@ -21,6 +21,12 @@ def _compressed_path(path):
     return path.with_suffix('.jsonl.gz')
 
 
+def count_closed_records(directory):
+    """Count complete records in an inactive journal, including a partially written last chunk."""
+    return sum(CHUNK_SIZE if _compressed_path(path).exists() else path.read_bytes().count(b'\n')
+               for path in _chunk_paths(directory))
+
+
 class SeedHistory:
     def __init__(self, directory, run_id):
         self.directory = directory
@@ -42,6 +48,10 @@ class SeedHistory:
     @property
     def _path(self):
         return self.directory / f'seeds-{self.index:08d}.jsonl'
+
+    @property
+    def total_records(self):
+        return (self.index - 1) * CHUNK_SIZE + self.count
 
     def _resume(self):
         paths = _chunk_paths(self.directory)

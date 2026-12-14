@@ -27,7 +27,7 @@ def extend(directory, output, name, spec, games):
     if max(seeds) >= spec['seed']:
         raise ValueError(f'{name}: evaluation seeds must precede this run’s training seed stream')
     native = simulator()
-    trainer = make_trainer(native, checkpoint)
+    trainer = make_trainer(native, checkpoint, character=character)
     if trainer.total_updates != expected_update:
         raise RuntimeError(f'{name}: checkpoint differs from the original evaluation')
     digest = hashlib.sha256(checkpoint.read_bytes()).hexdigest()

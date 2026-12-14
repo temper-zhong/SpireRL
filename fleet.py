@@ -49,6 +49,9 @@ def main():
     parser.add_argument('operation', choices=['start', 'status', 'stop'])
     parser.add_argument('--backend', choices=['headless', 'live'])
     parser.add_argument('--batch-games', type=int, default=10)
+    parser.add_argument('--encoder', choices=['structured-v1', 'structured-v2', 'legacy'], default='structured-v1')
+    parser.add_argument('--device', choices=['cpu', 'cuda', 'auto'], default='cpu')
+    parser.add_argument('--num-envs', type=int, default=16)
     args = parser.parse_args()
     if args.batch_games < 1:
         parser.error('batch-games must be positive')
@@ -59,10 +62,15 @@ def main():
         import headless
 
         if args.operation == 'start':
+            if not 2 <= args.num_envs <= 512:
+                parser.error('--num-envs must be between 2 and 512')
             headless.simulator()
             for character, directory in roots.items():
-                state = headless.start_background(directory)
-                print(json.dumps({'character': character, 'backend': backend, 'pid': state['pid']}), flush=True)
+                state = headless.start_background(directory, encoder=args.encoder, device=args.device,
+                                                  num_envs=args.num_envs)
+                print(json.dumps({'character': character, 'backend': backend, 'pid': state['pid'],
+                                  'encoder': state.get('encoder', 'legacy'), 'device': state.get('device', 'cpu'),
+                                  'num_envs': state.get('num_envs')}), flush=True)
         elif args.operation == 'stop':
             for directory in roots.values():
                 headless.request_stop(directory)

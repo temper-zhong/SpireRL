@@ -5,6 +5,7 @@ stdout is exclusively the game protocol. Health/debug information goes to files.
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
 import hashlib
 import json
 import os
@@ -162,23 +163,27 @@ def main():
             super().__init__(*positional, **keywords)
     actions.StartGameAction = CharacterStart
 
+    seed_scope = nullcontext()
     if args.mode == 'train':
         # Seed the actual START commands, not the observation. Evaluation uses a
         # disjoint fixed seed file. The seed is never an encoder feature.
-        import spirecomm.communication.action as actions
+        from seed_history import SeedHistory
+
+        seed_scope = SeedHistory(ROOT / 'data/seed_history/live', args.run_id)
         original_start = actions.StartGameAction
         seed_start = config['initial_experiment']['training_seed_start']
         cursor_path = ROOT / 'artifacts' / 'training_seed_cursor.json'
         seed_lock = threading.Lock()
         class SeededStart(original_start):
-            def __init__(self, *positional, **keywords):
-                if keywords.get('seed') is None:
-                    from supervisor import atomic_json
-                    with seed_lock:
+            def execute(self, coordinator):
+                from supervisor import atomic_json
+                with seed_lock:
+                    if self.seed is None:
                         index = json.loads(cursor_path.read_text()).get('next_index', 0) if cursor_path.exists() else 0
-                        keywords['seed'] = str(seed_start + index)
+                        self.seed = str(seed_start + index)
                         atomic_json(cursor_path, {'next_index': index + 1})
-                super().__init__(*positional, **keywords)
+                    seed_scope.append([str(self.seed)])
+                    super().execute(coordinator)
         actions.StartGameAction = SeededStart
         script = UPSTREAM / 'scripts' / 'train_bc_ppo.py'
         sys.argv = [str(script), '--bc-games', str(args.bc_games), '--ppo-games', str(args.ppo_games),
@@ -189,13 +194,17 @@ def main():
         if args.resume:
             sys.argv += ['--resume', str(ROOT / 'checkpoints' / 'policy.pt')]
     else:
+        from game_seeds import configure_evaluation
+        from spirecomm.spire.game import Game
+        configure_evaluation(actions, Game, recorder.directory / 'evaluation_seeds.json')
         script = UPSTREAM / 'scripts' / 'eval_model.py'
         sys.argv = [str(script), '--games', str(args.games), '--seed-file', str(ROOT / 'seeds' / 'eval_100.txt'),
                     '--run-tag', args.run_id, '--net-arch', '256,256', '--activation', 'tanh',
                     '--log-file', str(ROOT / 'logs' / f'{args.run_id}.log')]
         sys.argv += (['--policy', 'heuristic'] if args.mode == 'baseline' else
                      ['--model', str(ROOT / 'checkpoints' / 'policy.pt')])
-    runpy.run_path(str(script), run_name='__main__')
+    with seed_scope:
+        runpy.run_path(str(script), run_name='__main__')
     recorder.health['process_completed'] = True
     recorder.last_flush = 0
     recorder.record('to_log', 'agent process finished')

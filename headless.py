@@ -5,6 +5,7 @@ import argparse
 from collections import deque
 import csv
 import errno
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -17,12 +18,24 @@ from seed_history import SeedHistory
 from supervisor import ProjectLock, atomic_json, read_json
 
 ROOT = Path(__file__).resolve().parent
+LEGACY = 'legacy'
+STRUCTURED = 'structured-v1'
+ATTENTIVE = 'structured-v2'
+ENCODERS = (LEGACY, STRUCTURED, ATTENTIVE)
 MODULE_DIR = ROOT / 'runtime/sts_lightspeed/build'
 CHECKPOINT = 'checkpoints/policy_headless.pt'
+STRUCTURED_CHECKPOINT = 'checkpoints/policy_headless_structured.pt'
+CHECKPOINTS = {
+    LEGACY: CHECKPOINT, STRUCTURED: STRUCTURED_CHECKPOINT, ATTENTIVE: 'checkpoints/policy_headless_attentive.pt',
+}
 STATE = 'artifacts/headless_state.json'
 LOCK = 'artifacts/headless.lock'
 STOP = 'artifacts/headless.stop'
 METRICS = 'logs/headless_training.csv'
+STRUCTURED_METRICS = 'logs/headless_structured_training.csv'
+TRAINING_LOGS = {
+    LEGACY: METRICS, STRUCTURED: STRUCTURED_METRICS, ATTENTIVE: 'logs/headless_attentive_training.csv',
+}
 BOOT_LOG = 'logs/headless.log'
 NUM_ENVS = 16
 ROLLOUT_STEPS = 128
@@ -65,7 +78,8 @@ def status(root):
                         msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
             except OSError:
                 pass
-    return {**state, 'alive': alive, 'checkpoint': str(root / CHECKPOINT),
+    checkpoint = state.get('checkpoint', CHECKPOINT if state else STRUCTURED_CHECKPOINT)
+    return {**state, 'alive': alive, 'checkpoint': str(root / checkpoint),
             'heartbeat_age_seconds': round(heartbeat_age) if state else None}
 
 
@@ -73,7 +87,7 @@ def request_stop(root):
     atomic_json(root / STOP, {'requested_at': time.time()})
 
 
-def start_background(root):
+def start_background(root, *, encoder=STRUCTURED, device='cpu', num_envs=NUM_ENVS):
     current = status(root)
     if current['alive']:
         return current
@@ -81,7 +95,8 @@ def start_background(root):
     started_at = time.time()
     with (root / BOOT_LOG).open('a', encoding='utf-8') as log:
         child = subprocess.Popen(
-            [sys.executable, '-X', 'faulthandler', '-u', str(Path(__file__)), 'run', str(root)],
+            [sys.executable, '-X', 'faulthandler', '-u', str(Path(__file__)), 'run', str(root),
+             '--encoder', encoder, '--device', device, '--num-envs', str(num_envs)],
             cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
             creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP,
         )
@@ -98,17 +113,22 @@ def start_background(root):
 
 
 class SeedRecordingEnv:
-    def __init__(self, env, history):
+    def __init__(self, env, history, curriculum=None):
         self.env = env
         self.history = history
         self.new_slots = slice(None)
+        self.curriculum = curriculum
 
     def __getattr__(self, name):
         return getattr(self.env, name)
 
     def step(self, actions):
         if self.new_slots is not None:
-            self.history.append(self.env.seed[self.new_slots].tolist())
+            seeds = self.env.seed[self.new_slots].tolist()
+            if self.curriculum:
+                self.history.append_records([{'seed': seed, 'curriculum': self.curriculum} for seed in seeds])
+            else:
+                self.history.append(seeds)
         invalid = self.env.step(actions)
         ended = self.env.terminated | self.env.truncated
         # An auto-reset slot only counts when its new game receives a decision.
@@ -117,20 +137,39 @@ class SeedRecordingEnv:
 
 
 def training_environment(native, config, num_envs, seed_base, history, *, multiselect_guard=False):
+    start_share = config.get('start_share', 0.0)
+    start_max = config.get('start_max', 0)
+    thin_share = config.get('thin_share', 0.0)
+    if not (0 <= start_share <= 1 and 0 <= thin_share <= 1 and start_share + thin_share <= 1
+            and isinstance(start_max, int) and start_max >= 0):
+        raise ValueError('Invalid curriculum: shares must add to at most 1 and start_max must be nonnegative')
+    if start_share:
+        standard = native.Env()
+        standard.reset(seed_base, config['ascension'], config['act4_heart'], config['character'])
+        deck_size = int(standard.observe()[native.OBS_LAYOUT['global'][0] + 22])
+        capacity = native.OBS_LAYOUT['deck'][1] - deck_size
+        if not 3 <= start_max <= capacity:
+            raise ValueError(f'start_max must be between 3 and {capacity} with the configured starter deck')
     env = native.VecEnv(num_envs, config['ascension'], threads=1, max_steps=MAX_EPISODE_STEPS,
-                        final_act=config['act4_heart'], record=True, characters=config['character'])
+                        final_act=config['act4_heart'], record=True, characters=config['character'],
+                        start_share=start_share, start_max=start_max, thin_share=thin_share)
     env.reset(list(range(seed_base, seed_base + num_envs)))
     if multiselect_guard:
         from headless_multiselect import GuardedEnv
         env = GuardedEnv(native, env, fixed_discard_adjustment_limit=config.get('fixed_discard_adjustment_limit'))
-    return SeedRecordingEnv(env, history)
+    curriculum = {'start_share': start_share, 'start_max': start_max, 'thin_share': thin_share}
+    recorded = SeedRecordingEnv(env, history, curriculum if start_share or thin_share else None)
+    recorded.native = native
+    return recorded
 
 
-def rollout(env, trainer, horizon, global_offset, stop_requested, reward=None, episode_limit=None):
+def rollout(env, trainer, horizon, global_offset, stop_requested, reward=None, episode_limit=None,
+            search_teacher=None, *, pin_observations=False):
     import numpy as np
     import torch
 
-    from ppo_model import GameBuffer
+    from external.AscensionAI.scripts.ppo_model import GameBuffer
+    from headless_rewards import smoke_bomb_uses
     if reward is None:
         from headless_rewards import baseline
         reward = baseline
@@ -146,21 +185,24 @@ def rollout(env, trainer, horizon, global_offset, stop_requested, reward=None, e
     actions = np.empty(shape, dtype=np.int32)
     episodes = []
 
-    with torch.no_grad():
+    with torch.inference_mode():
         for step in range(horizon):
-            before = env.obs[:, global_offset:global_offset + 9].copy()
-            np.arcsinh(env.obs, out=observations[step])
-            observations[step] /= 3.0
+            before = env.obs[:, global_offset:global_offset + 22].copy()
+            trainer.encode(env.obs, out=observations[step])
             masks[step] = env.mask
             if not masks[step].any(axis=1).all():
                 raise RuntimeError('Simulator offered no legal action')
-            features = trainer.shared(torch.from_numpy(observations[step]))
-            logits = trainer.policy_head(features).masked_fill(~torch.from_numpy(masks[step]), -1e8)
+            features = trainer.features(observations[step])
+            logits = trainer.policy_head(features)
+            if search_teacher is not None:
+                search_teacher(env.obs, masks[step], logits)
+            action_mask = torch.as_tensor(masks[step], device=trainer.device)
+            logits = logits.masked_fill(~action_mask, -1e8)
             distribution = torch.distributions.Categorical(logits=logits)
             chosen = distribution.sample()
-            actions[step] = chosen.numpy()
-            log_probs[step] = distribution.log_prob(chosen).numpy()
-            values[step] = trainer.value_head(features).squeeze(-1).numpy()
+            actions[step] = chosen.cpu().numpy()
+            log_probs[step] = distribution.log_prob(chosen).cpu().numpy()
+            values[step] = trainer.value_head(features).squeeze(-1).cpu().numpy()
 
             if env.step(actions[step]):
                 raise RuntimeError('Simulator rejected a masked legal action')
@@ -169,7 +211,8 @@ def rollout(env, trainer, horizon, global_offset, stop_requested, reward=None, e
             ended = terminated | truncated
             after = env.obs[:, global_offset:global_offset + 9].copy()
             after[ended] = env.final_obs[ended, global_offset:global_offset + 9]
-            rewards[step] = reward(before, after, terminated, env.won)
+            escaped = smoke_bomb_uses(env.native, before, actions[step]) & (after[:, 7] == 0)
+            rewards[step] = reward(before[:, :9], after, terminated, env.won, escaped=escaped)
             ends[step] = ended
             if ended.any():
                 episodes.extend(env.pop_episodes())
@@ -182,9 +225,9 @@ def rollout(env, trainer, horizon, global_offset, stop_requested, reward=None, e
             if bootstrap.any():
                 next_obs = env.obs.copy()
                 next_obs[truncated] = env.final_obs[truncated]
-                encoded = np.arcsinh(next_obs[bootstrap]) / 3.0
-                next_value = trainer.value_head(trainer.shared(torch.from_numpy(encoded)))
-                rewards[step, bootstrap] += trainer.gamma * next_value.squeeze(-1).numpy()
+                encoded = trainer.encode(next_obs[bootstrap])
+                next_value = trainer.value_head(trainer.features(encoded))
+                rewards[step, bootstrap] += trainer.gamma * next_value.squeeze(-1).cpu().numpy()
             if last:
                 ends[step] = True
                 break
@@ -194,24 +237,96 @@ def rollout(env, trainer, horizon, global_offset, stop_requested, reward=None, e
         ('observations', observations), ('actions', actions), ('rewards', rewards),
         ('dones', ends), ('action_masks', masks), ('log_probs', log_probs), ('values', values),
     ):
-        setattr(buffer, name, np.concatenate(data[:step + 1].swapaxes(0, 1), axis=0))
+        # Flatten directly into pinned memory for CUDA, avoiding an extra
+        # host copy. Keep each slot's trajectory contiguous, even on early stop.
+        out = None
+        if pin_observations and name == 'observations':
+            out = torch.empty((n * (step + 1), obs_size), dtype=torch.float32, pin_memory=True).numpy()
+        setattr(buffer, name, np.concatenate(data[:step + 1].swapaxes(0, 1), axis=0, out=out))
     return buffer, episodes
 
 
-def make_trainer(native, checkpoint):
+def make_trainer(native, checkpoint, *, encoder=None, device='cpu', character=None, resume_training=False):
     import torch
+    from headless_policy import HeadlessTrainer
 
     torch.set_num_threads(1)
-    upstream = str(ROOT / 'external/AscensionAI/scripts')
-    if upstream not in sys.path:
-        sys.path.insert(0, upstream)
-    from ppo_model import PPOTrainer
+    if device == 'auto':
+        device = 'cuda' if torch.cuda.is_available() else 'cpu'
+    if device == 'cuda' and not torch.cuda.is_available():
+        raise RuntimeError(f'CUDA is unavailable in this PyTorch build ({torch.__version__})')
+    return HeadlessTrainer(native, Path(checkpoint), encoder=encoder, device=device, character=character,
+                           resume_training=resume_training)
 
-    trainer = PPOTrainer(native.OBS_SIZE, native.N_ACTIONS, lr=1e-4, gamma=0.995,
-                         batch_size=256, clip_range=0.15)
-    if checkpoint.exists():
-        trainer.load(str(checkpoint))
-    return trainer
+
+def update_ppo(trainer, batch):
+    import numpy as np
+    from headless_ppo import update_rollout, validate_rollout
+
+    if trainer.device.type == 'cuda' and trainer.bc_obs_t is None:
+        stats = update_rollout(trainer, batch)
+    else:
+        validate_rollout(batch)
+        stats = trainer.update(batch)
+    if not stats or stats['invalid_action_count'] or not all(np.isfinite(stats[key]) for key in (
+        'pg_loss', 'vf_loss', 'approx_kl', 'entropy', 'mean_advantage', 'std_advantage',
+    )):
+        raise RuntimeError(f'Invalid PPO update: {stats}')
+    return {**stats, 'reward_mean': float(batch.rewards.mean()), 'reward_std': float(batch.rewards.std())}
+
+
+def check_policy(native, trainer, observations):
+    import numpy as np
+    import torch
+
+    if observations.ndim != 2 or observations.shape[1] != native.OBS_SIZE or not np.isfinite(observations).all():
+        raise RuntimeError('Invalid native observations at startup')
+    encoded = trainer.encode(observations)
+    with torch.no_grad():
+        features = trainer.features(encoded)
+        outputs = (trainer.policy_head(features), trainer.value_head(features))
+    if outputs[0].shape != (len(observations), native.N_ACTIONS) or not all(
+        torch.isfinite(output).all() for output in outputs
+    ):
+        raise RuntimeError('Policy preflight produced invalid action logits or values')
+
+
+def fixed_seed_evaluation(root, native, config, trainer, report, checkpoint):
+    from scripts.headless_reward_ab import evaluate, summarize
+
+    seeds = [int(line) for raw in (root / 'seeds/eval_100.txt').read_text().splitlines()
+             if (line := raw.split('#', 1)[0].strip())][:64]
+    if not seeds or len(set(seeds)) != len(seeds):
+        raise ValueError(f'Empty or duplicate held-out seeds in {root / "seeds/eval_100.txt"}')
+    existing = read_json(report)
+    digest = hashlib.sha256(checkpoint.read_bytes()).hexdigest() if checkpoint.is_file() else None
+    if (digest and existing.get('seeds') == seeds
+            and existing.get('latest', {}).get('zero_entity_padding') == trainer.zero_entity_padding
+            and existing.get('latest', {}).get('checkpoint_sha256') == digest):
+        return existing['latest']
+    if existing.get('seeds') != seeds or existing.get('latest', {}).get('update', -1) >= trainer.total_updates:
+        existing = {}
+    rows = evaluate(native, config, trainer, seeds, multiselect_guard=trainer.encoder != LEGACY)
+    latest = {
+        'update': trainer.total_updates, 'evaluated_at': time.time(), 'checkpoint_sha256': digest, **summarize(rows),
+        'act3_reached': sum(row['act'] >= 3 for row in rows), 'zero_entity_padding': trainer.zero_entity_padding,
+    }
+    best = existing.get('best', latest)
+    no_gain = existing.get('checks_without_improvement', 0)
+    gain = latest['mean_floor'] > best['mean_floor'] or latest['wins'] > best['wins']
+    latest['checks_without_improvement'] = no_gain + 1 if existing and not gain else 0
+    latest['plateau_warning'] = latest['checks_without_improvement'] >= 4
+    best = {
+        'mean_floor': max(latest['mean_floor'], best['mean_floor']),
+        'wins': max(latest['wins'], best['wins']),
+    }
+    atomic_json(report, {
+        'encoder': trainer.encoder, 'seeds': seeds, 'latest': latest, 'best': best,
+        'checks_without_improvement': latest['checks_without_improvement'],
+        'history': [*existing.get('history', []), latest][-100:],
+    })
+    print(f'Held-out {config["character"]}: {json.dumps(latest)}', flush=True)
+    return latest
 
 
 def save_checkpoint(trainer, checkpoint):
@@ -225,7 +340,7 @@ def save_checkpoint(trainer, checkpoint):
             time.sleep(0.05 * (attempt + 1))
 
 
-def train(root, num_envs, horizon, update_limit):
+def train(root, num_envs, horizon, update_limit, *, encoder=STRUCTURED, device='cpu', eval_every=128):
     import psutil
     import torch
 
@@ -233,10 +348,11 @@ def train(root, num_envs, horizon, update_limit):
     config = read_json(root / 'project.json')['initial_experiment']
     character = config['character']
     os.environ['SPIRE_CHARACTER'] = character
-    seed_base = secrets.randbits(48)
+    seed_base = max(secrets.randbits(48), config['evaluation_seed_start'] + 10_000)
     torch.manual_seed(seed_base)
-    checkpoint = root / CHECKPOINT
-    trainer = make_trainer(native, checkpoint)
+    checkpoint_path = CHECKPOINTS[encoder]
+    checkpoint = root / checkpoint_path
+    trainer = make_trainer(native, checkpoint, encoder=encoder, device=device, character=character, resume_training=True)
     start_updates = trainer.total_updates
     start_time = time.time()
     run_id = f'{time.strftime("%Y%m%d_%H%M%S")}_headless_{seed_base}'
@@ -249,6 +365,9 @@ def train(root, num_envs, horizon, update_limit):
         'num_envs': num_envs, 'transitions': 0, 'games': 0, 'wins': 0, 'truncated': 0,
         'seed_base': seed_base, 'observation_size': native.OBS_SIZE, 'action_size': native.N_ACTIONS,
         'seed_run_id': run_id, 'seed_history': seed_directory,
+        'encoder': trainer.encoder, 'device': str(trainer.device), 'checkpoint': checkpoint_path,
+        'evaluation_report': f'reports/headless_{encoder}_evaluation.json' if eval_every else None,
+        'curriculum': {key: config[key] for key in ('start_share', 'start_max', 'thin_share') if key in config},
     }
     stop_path = root / STOP
 
@@ -258,27 +377,37 @@ def train(root, num_envs, horizon, update_limit):
     def publish():
         atomic_json(root / STATE, {**state, 'heartbeat_at': time.time()})
 
-    metrics = root / METRICS
+    metrics = root / TRAINING_LOGS[encoder]
+    evaluation = root / 'reports' / f'headless_{encoder}_evaluation.json'
     metrics.parent.mkdir(exist_ok=True)
     try:
         with (
             SeedHistory(root / seed_directory, run_id) as history,
             metrics.open('a', encoding='utf-8', newline='') as handle,
         ):
-            env = training_environment(native, config, num_envs, seed_base, history)
+            guarded = encoder != LEGACY
+            if guarded and character == 'THE_SILENT':
+                config.setdefault('fixed_discard_adjustment_limit', 5)
+            env = training_environment(native, config, num_envs, seed_base, history, multiselect_guard=guarded)
+            check_policy(native, trainer, env.obs)
             publish()
-            writer = csv.DictWriter(handle, fieldnames=[
+            metric_fields = [
                 'timestamp', 'update', 'seed_base', 'transitions', 'games', 'wins', 'truncated',
                 'mean_floor_100', 'act2_rate_100', 'win_rate_100', 'steps_per_second',
                 'pg_loss', 'vf_loss', 'approx_kl', 'clip_fraction', 'explained_variance',
-            ], extrasaction='ignore')
+            ]
+            if encoder != LEGACY:
+                metric_fields.extend(('entropy', 'normalized_entropy', 'mean_advantage', 'std_advantage',
+                                      'reward_mean', 'reward_std'))
+            writer = csv.DictWriter(handle, fieldnames=metric_fields, extrasaction='ignore')
             if handle.tell() == 0:
                 writer.writeheader()
+            if eval_every and not stop_requested():
+                state['held_out'] = fixed_seed_evaluation(root, native, config, trainer, evaluation, checkpoint)
+                publish()
             while not stop_requested() and (not update_limit or trainer.total_updates < start_updates + update_limit):
                 buffer, episodes = rollout(env, trainer, horizon, native.OBS_LAYOUT['global'][0], stop_requested)
-                stats = trainer.update(buffer)
-                if not stats or stats['invalid_action_count']:
-                    raise RuntimeError(f'Invalid PPO batch: {stats}')
+                stats = update_ppo(trainer, buffer)
                 completed = [game for game in episodes if not game['truncated']]
                 recent.extend(completed)
                 state['updates'] = trainer.total_updates
@@ -291,12 +420,16 @@ def train(root, num_envs, horizon, update_limit):
                     state['mean_floor_100'] = round(sum(game['floor'] for game in recent) / len(recent), 2)
                     state['act2_rate_100'] = round(sum(game['act'] >= 2 for game in recent) / len(recent), 4)
                     state['win_rate_100'] = round(sum(game['won'] for game in recent) / len(recent), 4)
-                if trainer.total_updates == start_updates + 1 or trainer.total_updates % 5 == 0:
+                validate = bool(eval_every and trainer.total_updates % eval_every == 0)
+                if trainer.total_updates == start_updates + 1 or trainer.total_updates % 5 == 0 or validate:
                     save_checkpoint(trainer, checkpoint)
                     state['saved_updates'] = trainer.total_updates
                 writer.writerow({**stats, **state, 'update': trainer.total_updates, 'timestamp': time.time()})
                 handle.flush()
                 publish()
+                if validate and not stop_requested():
+                    state['held_out'] = fixed_seed_evaluation(root, native, config, trainer, evaluation, checkpoint)
+                    publish()
         if trainer.total_updates > state['saved_updates']:
             save_checkpoint(trainer, checkpoint)
             state['saved_updates'] = trainer.total_updates
@@ -315,13 +448,26 @@ def main():
     parser.add_argument('--num-envs', type=int, default=NUM_ENVS)
     parser.add_argument('--rollout-steps', type=int, default=ROLLOUT_STEPS)
     parser.add_argument('--updates', type=int, default=0)
+    parser.add_argument('--encoder', choices=ENCODERS, default=STRUCTURED)
+    parser.add_argument('--device', choices=('cpu', 'cuda', 'auto'), default='cpu')
+    parser.add_argument('--eval-every', type=int, default=128)
     args = parser.parse_args()
     if args.operation == 'check':
+        import numpy as np
+
         native = simulator()
-        print(json.dumps({'obs': native.OBS_SIZE, 'actions': native.N_ACTIONS, 'characters': native.CHARACTERS}))
+        trainer = make_trainer(native, ROOT / 'checkpoints' / '.preflight', encoder=args.encoder, device=args.device)
+        cases = []
+        for character in native.CHARACTERS:
+            env = native.Env()
+            env.reset(123, 0, False, character)
+            cases.append(env.observe())
+        check_policy(native, trainer, np.stack(cases))
+        print(json.dumps({'obs': native.OBS_SIZE, 'actions': native.N_ACTIONS, 'characters': native.CHARACTERS,
+                          'encoder': trainer.encoder, 'device': str(trainer.device)}))
         return
-    if not args.worker_root or not 2 <= args.num_envs <= 128 or args.rollout_steps < 2 or args.updates < 0:
-        parser.error('run requires a worker root, 2–128 environments, ≥2 steps and ≥0 updates')
+    if not args.worker_root or not 2 <= args.num_envs <= 512 or args.rollout_steps < 2 or min(args.updates, args.eval_every) < 0:
+        parser.error('run requires a worker root, 2–512 environments, ≥2 rollout steps and nonnegative update limits')
     from fleet import worker_roots
 
     root = args.worker_root.resolve()
@@ -330,7 +476,8 @@ def main():
     os.environ.setdefault('OMP_WAIT_POLICY', 'PASSIVE')
     with ProjectLock(root / LOCK):
         (root / STOP).unlink(missing_ok=True)
-        train(root, args.num_envs, args.rollout_steps, args.updates)
+        train(root, args.num_envs, args.rollout_steps, args.updates,
+              encoder=args.encoder, device=args.device, eval_every=args.eval_every)
 
 
 if __name__ == '__main__':

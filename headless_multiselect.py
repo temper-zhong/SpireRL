@@ -86,9 +86,9 @@ class GuardedEnv:
                 selection.finish(mask[slot], legal[slot], self.choose, self.confirm)
         return mask
 
-    def step(self, actions):
+    def step(self, actions, *, expected_invalid=0):
         invalid = self.env.step(actions)
-        if invalid or not self.selections:
+        if invalid != expected_invalid or not self.selections:
             return invalid
         ended = self.env.terminated | self.env.truncated
         for slot, selection in list(self.selections.items()):

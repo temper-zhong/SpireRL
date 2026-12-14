@@ -1,6 +1,8 @@
 # Slay the Spire 1 AI
 
-独立于 Taxi 作业的新项目。策略通过 **CommunicationMod** 获取一代的真实游戏状态并执行动作，先针对 **铁甲战士、进阶 0、第三幕首领** 建立训练和测试流程。
+面向《杀戮尖塔》一代的四角色强化学习项目。默认使用无头模拟器训练 PPO 策略，也可通过 CommunicationMod 接入原版游戏。当前实验以进阶 0、击败第三幕首领为目标。
+
+[按时间查看开发日志](docs/development_log_zh.md) · [更新摘要](CHANGELOG.md) · [无头训练与评估](docs/headless.md)
 
 ## 公开仓库与后续更新
 
@@ -22,23 +24,29 @@
 - 项目专用 Mod 配置与数据：`runtime/profile/`、`data/`、`checkpoints/`。
 - ModTheSpire、BaseMod、固定版本 CommunicationMod v1.2.1。
 - Python：`.venv/Scripts/python.exe`，Python 3.14.6 / PyTorch 2.15.0+cpu / Gymnasium 1.3.0。
-- 已检测到 RTX 4060 8GB；当前小型实时网络使用 CPU，尚未安装 CUDA PyTorch。
+- 已检测到 RTX 4060 8GB。默认 `.venv` 使用 CPU，日常无头训练也可通过独立的 `.venv-cuda` 选择 GPU。
 
 启动器使用独立的配置目录，只启用本项目要求的两个 Mod，不使用 Steam 安装目录作为工作目录。
 
-## 无头模拟器
-
-构建、奖励实验和弃牌防护见 [无头模拟器指南](docs/headless.md)。训练改动见 [开发记录](docs/development_log_zh.md)。
-
 ## 四角色独立训练
 
-双击 `四角色训练.cmd` / `继续训练.cmd` 启动四路后台任务；`四角色状态.cmd` / `查看状态.cmd` 查看汇总；`停止训练.cmd` / `停止项目游戏.cmd` 停止全部四路，包括各自的自动恢复。
+双击 `训练看板.cmd` 打开本机中文训练看板。总览按最近一轮主训练和学习率实验汇总局数、通关、截断及目标进度，点击分支可查看模型保存时的局数、采样速度和最近的评估结果。固定种子评估页按累计训练局数选择结果，PPO 诊断页可切换训练日志和指标。页面默认每 10 秒刷新。也可运行 `.\.venv\Scripts\python.exe dashboard/server.py --open`，服务地址为 `http://127.0.0.1:8765/`。
+
+双击 `四角色训练.cmd` / `继续训练.cmd` 启动四路无头模拟器训练，`查看状态.cmd` 查看进度，`停止训练.cmd` 保存并停止。各角色用独立的 PPO 模型和 16 个并行环境，按各自的 A0 配置训练。状态里的局数、胜局和采样速度按本次启动计，更新次数随检查点恢复。
+
+六路在线搜索实验由独立协调器管理。请在训练看板的「新模型训练」页查看、暂停或继续六路任务。上述四角色脚本和 `fleet.py` 只控制日常训练。搜索训练的保存、恢复和分组指标见[无头训练说明](docs/headless.md)。
 
 ```powershell
 .\.venv\Scripts\python.exe fleet.py start
 .\.venv\Scripts\python.exe fleet.py status
 .\.venv\Scripts\python.exe fleet.py stop
 ```
+
+结构化观测的无头权重保存在各角色的 `checkpoints/policy_headless_structured.pt`，训练日志为 `logs/headless_structured_training.csv`。历史无头权重可继续用旧编码评估，也可通过 `--encoder legacy` 恢复训练。编译、留出评估和 CUDA 启动方式见 [无头模拟器构建](docs/headless.md)。
+
+### 实况后端
+
+用 `fleet.py start --backend live`、`fleet.py status --backend live` 或 `fleet.py stop --backend live` 可显式操作原有四路实况训练。以下表格与 `spire.py` 命令属于实况后端。
 
 | 角色 | 工作目录 | 模型 |
 |---|---|---|
@@ -53,7 +61,7 @@
 
 四路并行提高所有角色合计的采样量，不代表单个角色必然快四倍。重启电脑后需手动重新启动。底层 `spire.py` 命令只操作所在目录对应的一路，`fleet.py` 与上述桌面脚本操作全部角色。
 
-## 查看真实进度
+## 查看实况训练进度
 
 在本项目目录打开 PowerShell：
 
@@ -63,11 +71,11 @@
 
 `health` 提供当前楼层、生命值、界面和通信计数；`checkpoints` 列出实际存在的模型文件；`recent_demonstrations` 和 `recent_training` 分别显示示范与 PPO 记录。
 
-也可以双击 `查看状态.cmd`；已有模型后，双击 `继续训练.cmd` 或 `持续训练.cmd` 会启动后台持续训练，`停止训练.cmd` 或 `停止项目游戏.cmd` 会停止训练及其自动重启。
+四角色实况汇总使用 `fleet.py status --backend live`。
 
 首轮实验结果写入 **`artifacts/initial_training.json`**。该文件显示 `pipeline_completed: true`，才代表首轮训练完成。模型能力还要通过独立评估判断。
 
-## 训练与继续训练
+## 实况训练与继续训练
 
 从当前权重持续训练，不设置总局数上限：
 
@@ -79,7 +87,7 @@
 
 当前模型写入 `checkpoints/policy.pt`；另保留最近 20 份更新快照，以及开始持续训练前的模型 `checkpoints/policy_initial_before_continuous.pt`。原始通信记录每份最多约 8 MB，每批保留当前文件及两份轮换文件，保留最近 10 批；最初实验的记录保留。日志按批次清理，训练统计 CSV 保留。
 
-运行期间临时阻止系统自动休眠，停止后恢复。关闭命令窗口不会停止后台训练；关机或重启后需再次双击 `持续训练.cmd`。停止命令会留下停止标记，守护进程不会把手动停止当成崩溃重新拉起游戏。
+运行期间临时阻止系统自动休眠，停止后恢复。关闭命令窗口不会停止后台训练。停止命令会留下停止标记，守护进程不会把手动停止当成崩溃重新拉起游戏。
 
 全新模型的小规模连通性实验：
 
@@ -108,7 +116,19 @@
 
 两者使用 `seeds/eval_100.txt` 中同一批种子。先等当前模式结束并关闭项目实例，再启动另一模式。最初的接口验证只使用 1 局，并非完整的 100 局基准。
 
+评估种子文件使用十进制整数。实况入口在发出 START 时转换为游戏的 35 进制令牌，核对返回值，并在本次 `data/<run_id>/evaluation_seeds.json` 中记录对应关系。历史实况直接发送数字字符串，跨版本配对时请核对游戏实际返回的数值种子。实况训练保留原有种子游标和指令记录方式。
+
 评估网络使用训练时相同的 `(256, 256)` 隐藏层和 Tanh 激活。规则策略、模仿学习与 PPO 的成绩分开报告。
+
+## 训练种子记录
+
+每个角色在自己的目录下保存种子。实况的示范和 PPO 都记录开局指令里的种子原文，存于 `data/seed_history/live/`。无头训练记录每个实际采取第一步动作的对局种子，存于 `data/seed_history/headless/`。奖励实验把各分支的种子放在与检查点同名的 `.seeds/` 目录。
+
+每满 10,000 条便无损压缩为 `seeds-XXXXXXXX.jsonl.gz`，未满一批的 `.jsonl` 随训练写入，重启后继续追加。每条包含 `run_id` 和 `seed`。实况的运行编号见状态中的 `run_id`，无头训练和奖励实验见 `seed_run_id`。导出会依序读取压缩批次及未满的批次，也可以用 `--run-id` 筛选单次训练。
+
+```powershell
+.\.venv\Scripts\python.exe seed_history.py data/seed_history/headless > data/ironclad_headless_seeds.jsonl
+```
 
 ## 停止与文件位置
 
@@ -149,7 +169,7 @@
 .\.venv\Scripts\python.exe scripts/doctor.py --probe-torch --output artifacts/environment_report.json
 ```
 
-需要重建运行时可使用 `scripts/setup_runtime.py`。来源调研见 `docs/research.md`，训练说明见 `docs/training_guide_zh.md`。
+需要重建实况运行时可使用 `scripts/setup_runtime.py`。参见[接口调研](docs/research.md)和[实况训练说明](docs/training_guide_zh.md)。
 
 `scripts/validate_bridge.py` 可以利用记录的真实消息检查编码、掩码和隐藏信息不变性。首局 122 条状态已通过此检查，报告位于 `artifacts/bridge_validation.json`；这不等于通关能力验证。
 

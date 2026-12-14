@@ -1,4 +1,6 @@
 .venv/
+/.venv-cuda/
+/slay-the-spire-ai-ab/
 __pycache__/
 .ipynb_checkpoints/
 external/

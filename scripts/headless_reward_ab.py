@@ -17,10 +17,11 @@ sys.path.insert(0, str(ROOT))
 
 from fleet import worker_roots
 from headless import (
-    CHECKPOINT, MAX_EPISODE_STEPS, NUM_ENVS, ROLLOUT_STEPS, make_trainer, rollout,
-    save_checkpoint, simulator, training_environment,
+    CHECKPOINT, MAX_EPISODE_STEPS, NUM_ENVS, ROLLOUT_STEPS, check_policy, make_trainer, rollout,
+    save_checkpoint, simulator, training_environment, update_ppo,
 )
 from headless_multiselect import GuardedEnv
+from headless_policy import predict_head
 from headless_rewards import get_reward
 from seed_history import SeedHistory
 from supervisor import atomic_json, read_json
@@ -29,25 +30,44 @@ import numpy as np
 import torch
 
 
-@torch.no_grad()
-def evaluate(native, config, trainer, seeds, *, multiselect_guard=False):
-    env = native.VecEnv(len(seeds), config['ascension'], threads=1, max_steps=MAX_EPISODE_STEPS,
-                        final_act=config['act4_heart'], record=False, characters=config['character'])
-    env.reset(seeds)
+@torch.inference_mode()
+def evaluate(native, config, trainer, seeds, *, multiselect_guard=False, select_action=None, on_decisions=None):
+    if not len(seeds):
+        return []
+    native_env = native.VecEnv(len(seeds), config['ascension'], threads=1, max_steps=MAX_EPISODE_STEPS,
+                               final_act=config['act4_heart'], record=False, characters=config['character'])
+    native_env.reset(seeds)
+    env = native_env
     if multiselect_guard:
         env = GuardedEnv(native, env, fixed_discard_adjustment_limit=config.get('fixed_discard_adjustment_limit'))
     offset = native.OBS_LAYOUT['global'][0]
     remaining = np.ones(len(seeds), dtype=bool)
     results = [None] * len(seeds)
+    actions = np.empty(len(seeds), dtype=np.int32)
+    choose_many = getattr(select_action, 'choose_many', None)
     for step in range(1, MAX_EPISODE_STEPS + 1):
-        mask = env.mask.astype(bool)
-        encoded = np.arcsinh(env.obs[remaining]) / 3.0
-        features = trainer.shared(torch.from_numpy(encoded))
-        logits = trainer.policy_head(features).masked_fill(~torch.from_numpy(mask[remaining]), -1e8)
-        actions = mask.argmax(axis=1).astype(np.int32)
-        actions[remaining] = logits.argmax(dim=-1).numpy()
-        if env.step(actions):
-            raise RuntimeError('Simulator rejected a legal evaluation action')
+        slots = np.flatnonzero(remaining)
+        obs = env.obs[slots]
+        mask = env.mask[slots].astype(bool)
+        if not mask.any(axis=1).all():
+            raise RuntimeError('Simulator offered no legal evaluation action')
+        logits = predict_head(trainer, obs).masked_fill(~torch.as_tensor(mask, device=trainer.device), -1e8)
+        # VecEnv leaves invalid slots untouched and returns their count. Env::isValid
+        # rejects -1 before simulation, so finished seeds never play their next run.
+        actions.fill(-1)
+        if select_action is None:
+            actions[slots] = logits.argmax(dim=-1).cpu().numpy()
+        elif choose_many is not None:
+            actions[slots] = choose_many(native_env, slots, logits.cpu().numpy(), mask)
+        else:
+            for slot, scores, legal in zip(slots, logits.cpu().numpy(), mask, strict=True):
+                actions[slot] = select_action(native_env, int(slot), scores, legal)
+        if on_decisions is not None:
+            on_decisions(obs, mask, actions[slots], logits.cpu().numpy())
+        skipped = len(seeds) - len(slots)
+        rejected = env.step(actions, expected_invalid=skipped) if multiselect_guard else env.step(actions)
+        if rejected != skipped:
+            raise RuntimeError(f'Expected {skipped} inactive evaluation slots, got {rejected} rejected actions')
         finished = remaining & (env.terminated.astype(bool) | env.truncated.astype(bool))
         for slot in np.flatnonzero(finished):
             final_state = env.final_obs[slot, offset:offset + 9]
@@ -72,14 +92,25 @@ def summarize(rows):
 
 
 def train_branch(native, config, start, output, variant, seed, updates=None, *, games=None, publish=None,
-                 multiselect_guard=False, history_dir=None, commit_checkpoint=None, stop_requested=None):
-    if (updates is None) == (games is None):
-        raise ValueError('Specify exactly one of updates or games')
+                 multiselect_guard=False, history_dir=None, commit_checkpoint=None, stop_requested=None,
+                 num_envs=NUM_ENVS, decision_budget=None, learning_rate=None, on_update=None,
+                 encoder=None, device='cpu'):
+    if sum(limit is not None for limit in (updates, games, decision_budget)) != 1:
+        raise ValueError('Specify exactly one of updates, games or decision_budget')
+    max_updates = updates
+    if decision_budget is not None:
+        if decision_budget < 2 or decision_budget % num_envs:
+            raise ValueError('Decision budget must be at least two and a multiple of num_envs')
+        full_rollout = num_envs * ROLLOUT_STEPS
+        max_updates = (decision_budget + full_rollout - 1) // full_rollout
     torch.manual_seed(seed)
     np.random.seed(seed % (1 << 32))
     if stop_requested is None:
         stop_requested = lambda: False
-    trainer = make_trainer(native, start)
+    trainer = make_trainer(native, start, encoder=encoder, device=device, character=config['character'],
+                           resume_training=True)
+    if learning_rate is not None:
+        trainer.set_lr(learning_rate)
     start_updates = trainer.total_updates
     history_dir = history_dir or output.parent
     seed_directory = history_dir / output.with_suffix('.seeds').name
@@ -91,6 +122,7 @@ def train_branch(native, config, start, output, variant, seed, updates=None, *, 
     step = 0
     saved_steps = 0
     decisions = 0
+    untrained_decisions = 0
 
     def attempts():
         return outcomes['completed'] + outcomes['truncated']
@@ -99,11 +131,13 @@ def train_branch(native, config, start, output, variant, seed, updates=None, *, 
         return {
             'start_updates': start_updates, 'end_updates': trainer.total_updates,
             'decisions': decisions, 'attempted': attempts(),
+            'untrained_decisions': untrained_decisions,
             'completed': outcomes['completed'], 'truncated': outcomes['truncated'], 'wins': outcomes['wins'],
             'seconds': round(time.monotonic() - wall_start, 1), 'checkpoint': output.name,
             'updates_saved': saved_steps, 'seed_history': seed_directory.relative_to(output.parent).as_posix(),
             'seed_run_id': run_id, 'episode_history': episode_directory.relative_to(output.parent).as_posix(),
-            'multiselect_guard': multiselect_guard,
+            'multiselect_guard': multiselect_guard, 'encoder': trainer.encoder, 'device': str(trainer.device),
+            'curriculum': {key: config[key] for key in ('start_share', 'start_max', 'thin_share') if key in config},
         }
 
     def checkpoint():
@@ -116,22 +150,32 @@ def train_branch(native, config, start, output, variant, seed, updates=None, *, 
 
     with (SeedHistory(seed_directory, run_id) as history,
           SeedHistory(episode_directory, run_id) as episode_history):
-        env = training_environment(native, config, NUM_ENVS, seed, history, multiselect_guard=multiselect_guard)
+        env = training_environment(native, config, num_envs, seed, history, multiselect_guard=multiselect_guard)
+        check_policy(native, trainer, env.obs)
         if publish:
             publish(progress())
-        while (step < updates if updates is not None else attempts() < games) and not stop_requested():
-            batch, episodes = rollout(env, trainer, ROLLOUT_STEPS, native.OBS_LAYOUT['global'][0],
+        while (step < max_updates if max_updates is not None else attempts() < games) and not stop_requested():
+            horizon = ROLLOUT_STEPS
+            if decision_budget is not None:
+                horizon = min(horizon, (decision_budget - decisions) // num_envs)
+                if decision_budget - decisions - horizon * num_envs == 1:
+                    horizon -= 1  # 129 single-slot decisions become batches of 127 and 2.
+            batch, episodes = rollout(env, trainer, horizon, native.OBS_LAYOUT['global'][0],
                                       stop_requested, reward=reward,
                                       episode_limit=games - attempts() if games is not None else None)
             episode_history.append_records([
-                {key: game[key] for key in ('seed', 'floor', 'act', 'steps', 'won', 'lost', 'truncated')}
+                {key: game[key] for key in ('seed', 'floor', 'act', 'steps', 'won', 'lost', 'truncated',
+                                           'start_cards', 'start_thin') if key in game}
                 for game in episodes
             ])
-            stats = trainer.update(batch)
-            if not stats or stats['invalid_action_count'] or not np.isfinite(stats['vf_loss']):
-                raise RuntimeError(f'Invalid PPO update for {variant}: {stats}')
-            step += 1
             decisions += len(batch)
+            if len(batch) >= 2:
+                stats = update_ppo(trainer, batch)
+                step += 1
+                if on_update is not None:
+                    on_update({**stats, 'update': trainer.total_updates, 'decisions': decisions})
+            else:
+                untrained_decisions += len(batch)
             for game in episodes:
                 outcomes['truncated' if game['truncated'] else 'completed'] += 1
                 outcomes['wins'] += game['won']
@@ -139,8 +183,11 @@ def train_branch(native, config, start, output, variant, seed, updates=None, *, 
                 checkpoint()
             if publish and (step == 1 or step % 4 == 0):
                 publish(progress())
-            if step % 16 == 0 or step == updates:
-                target = f'{step}/{updates} updates' if updates is not None else f'{attempts()}/{games} attempts'
+            if step % 16 == 0 or step == max_updates:
+                if decision_budget is not None:
+                    target = f'{decisions}/{decision_budget} decisions'
+                else:
+                    target = f'{step}/{updates} updates' if updates is not None else f'{attempts()}/{games} attempts'
                 print(f'{variant} seed={seed}: {target}, {outcomes["completed"]} complete, '
                       f'{outcomes["truncated"]} truncated', flush=True)
         checkpoint()
@@ -151,6 +198,7 @@ def main():
     roots = worker_roots()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--character', choices=roots, default='IRONCLAD')
+    parser.add_argument('--checkpoint', type=Path, help='legacy or structured starting weights')
     parser.add_argument('--updates', type=int, default=48, help='PPO updates per arm per repeat')
     parser.add_argument('--repeats', type=int, default=2)
     parser.add_argument('--eval-games', type=int, default=100)
@@ -179,14 +227,15 @@ def main():
     directory = root / 'reports' / f'headless_reward_ab_{stamp}'
     directory.mkdir(parents=True)
     snapshot = directory / 'start.pt'
-    shutil.copyfile(root / CHECKPOINT, snapshot)
+    shutil.copyfile(args.checkpoint or root / CHECKPOINT, snapshot)
     print(f'Report: {directory}', flush=True)
-    initial = make_trainer(native, snapshot)
+    initial = make_trainer(native, snapshot, character=args.character, resume_training=True)
     initial_eval = evaluate(native, config, initial, seeds)
     summary = {
         'character': args.character, 'ascension': config['ascension'], 'eval_policy': 'greedy',
         'initial_update': initial.total_updates, 'eval_seeds': seeds,
         'checkpoint_sha256': hashlib.sha256(snapshot.read_bytes()).hexdigest(),
+        'encoder': initial.encoder,
         'initial': summarize(initial_eval), 'initial_episodes': initial_eval, 'repeats': [],
     }
     report = directory / 'summary.json'

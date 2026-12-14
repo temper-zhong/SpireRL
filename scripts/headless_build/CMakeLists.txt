@@ -13,6 +13,8 @@ target_include_directories(sts_core PUBLIC "${STS_SOURCE}/include" "${STS_SOURCE
 
 pybind11_add_module(sts_env NO_EXTRAS "${STS_SOURCE}/bindings/sts_env.cpp")
 target_link_libraries(sts_env PRIVATE sts_core)
+pybind11_add_module(sts_features NO_EXTRAS sts_features.cpp)
+target_link_libraries(sts_features PRIVATE sts_core)
 # Keep the simulator's vector step serial within each process so that its
 # OpenMP runtime does not conflict with PyTorch's. The four workers run in parallel.
 if(MSVC)

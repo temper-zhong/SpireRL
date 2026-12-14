@@ -6,7 +6,7 @@ import unittest
 import numpy as np
 
 from headless import SeedRecordingEnv
-from seed_history import CHUNK_SIZE, SeedHistory, read_records
+from seed_history import CHUNK_SIZE, SeedHistory, count_closed_records, read_records
 
 
 class SeedHistoryTests(unittest.TestCase):
@@ -18,13 +18,16 @@ class SeedHistoryTests(unittest.TestCase):
             pending = path / 'seeds-00000001.jsonl'
             with pending.open('ab') as stream:
                 stream.write(b'{"run_id":"interrupted"')
+            self.assertEqual(count_closed_records(path), CHUNK_SIZE - 1)
             with SeedHistory(path, 'second') as history:
                 history.append([2**64 - 1, '00ABC', '00ABC'])
+                self.assertEqual(history.total_records, CHUNK_SIZE + 2)
 
             archive = path / 'seeds-00000001.jsonl.gz'
             self.assertEqual(gzip.decompress(archive.read_bytes()).count(b'\n'), CHUNK_SIZE)
             self.assertFalse(pending.exists())
             rows = list(read_records(path))
+            self.assertEqual(count_closed_records(path), len(rows))
             self.assertEqual(rows[:-3], [{'run_id': 'first', 'seed': seed} for seed in range(CHUNK_SIZE - 1)])
             self.assertEqual(rows[-3:], [{'run_id': 'second', 'seed': seed} for seed in (2**64 - 1, '00ABC', '00ABC')])
 

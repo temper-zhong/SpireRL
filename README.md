@@ -6,7 +6,13 @@ English · [简体中文](README.zh-CN.md)　|　[Experiments](docs/research.md)
 
 How much does a policy learn from a reward that favors short-term combat survival? Can it learn from lookahead without paying for search at evaluation time? SpireRL studies these questions with **masked PPO** across all four characters in *Slay the Spire*, at Ascension 0 with Act III as the objective.
 
-## What the experiments show
+## V6 · Watcher card ordering
+
+[Download V6 for Watcher](https://github.com/temper-zhong/SpireRL/releases/tag/v6-watcher-20261218) · [Run the model](docs/reproduce.md#watcher-v6) · [Experiment details in Chinese](docs/watcher-order.zh-CN.md)
+
+V6 keeps the base policy frozen and trains a second network to rank playable cards and targets. On 512 paired starts without search, **232 games reached Act II**, compared with 147 for the base policy. Mean final floor rose from 17.59 to 20.72. Neither policy cleared Act III. The archive includes both required weights, seed lists and evaluation summaries.
+
+## Earlier experiments
 
 ![Mean final floor across 19 fixed-seed evaluations. The four baselines all finish above their first checkpoint, with substantial fluctuations.](docs/experiments/learning.svg)
 

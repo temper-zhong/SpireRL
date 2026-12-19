@@ -13,6 +13,29 @@ from dashboard.server import Handler, Reports, TrainingManager, diagnostic_csv, 
 
 
 class DashboardTests(unittest.TestCase):
+    def test_transformer_lanes_are_separate_from_paused_v2(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old = root / 'reports/search_training_v2'
+            new = root / 'reports/search_training_v3'
+            old.mkdir(parents=True)
+            (old / 'stop').touch()
+            (old / 'manifest.json').write_text(json.dumps({'arms': {'DEFECT_A': ['DEFECT', 'baseline']}}))
+            reports = Reports(root)
+            self.assertIsNone(reports.search_training()['v3'])
+            (new / 'WATCHER').mkdir(parents=True)
+            (new / 'manifest.json').write_text(json.dumps({'roles': ['WATCHER', 'DEFECT'],
+                                                           'shared_games': 2, 'target': 50000}))
+            (new / 'WATCHER/progress.json').write_text(json.dumps({
+                'phase': 'training', 'heartbeat_at': time.time(), 'counts': {'games': 25}}))
+            with patch('dashboard.server.is_lock_held', side_effect=lambda p: new in p.parents):
+                result = reports.search_training()
+            self.assertEqual([a['phase'] for a in result['arms']], ['stopped'])
+            self.assertTrue(result['stop_requested'])
+            self.assertEqual(result['v3']['target'], 50000)
+            self.assertEqual(result['v3']['lanes'][0]['phase'], 'training')
+            self.assertEqual(result['v3']['lanes'][0]['counts']['games'], 25)
+
     def test_snapshot_exposes_daily_held_out_metrics_without_historical_experiments(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

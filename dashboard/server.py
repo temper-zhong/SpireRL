@@ -4,10 +4,13 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import csv
+from functools import lru_cache
+import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import islice
 import json
 import math
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -23,6 +26,25 @@ ASSETS = Path(__file__).resolve().parent
 ROOT = ASSETS.parent
 sys.path.insert(0, str(ROOT))
 from seed_history import read_records
+
+V6_BASE = Path('reports/spirenet_sts1_20261218/WATCHER/ema.pt')
+V6_HOLDOUT = Path('reports/watcher_order_holdout_20261218')
+V6_RUNS = Path('reports/search_training_v6')
+
+
+@lru_cache(maxsize=32)
+def checkpoint_digest(path, mtime_ns, size):
+    """Only hash a checkpoint again when the file changes."""
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def checkpoint_matches(path, expected):
+    try:
+        stat = path.stat()
+        return checkpoint_digest(path, stat.st_mtime_ns, stat.st_size) == expected
+    except OSError:
+        return False
+
 
 ROLES = {'IRONCLAD': '铁甲战士', 'THE_SILENT': '静默猎手', 'DEFECT': '故障机器人', 'WATCHER': '观者'}
 DIAGNOSTICS = ('approx_kl', 'clip_fraction', 'vf_loss', 'pg_loss', 'normalized_entropy',
@@ -76,6 +98,94 @@ class TrainingManager:
         self.processes = {}
         self.errors = {}
         self.search_process = None
+        self.v4_process = None
+        self.v5_process = None
+        self.v6_process = None
+        self.v6_output = None
+
+    def v6_active(self):
+        if self.v6_process is not None and self.v6_process.poll() is None:
+            return self.v6_output
+        # A dashboard restart must not lose a job that still owns the lock.
+        return next((p.parent for p in (self.root / V6_RUNS).glob('*/run.lock') if is_lock_held(p)), None)
+
+    def control_v6(self, action):
+        if action not in ('start', 'stop'):
+            raise ValueError('未知 V6 训练操作')
+        with self.lock:
+            active = self.v6_active()
+            if action == 'stop':
+                if active is not None:
+                    if not active.is_dir():
+                        raise RuntimeError('V6 正在启动，请稍后再停止')
+                    (active / 'stop').touch()
+                return {'ok': True}
+            if active is not None:
+                raise RuntimeError('V6 已有训练任务')
+            if (any(p is not None and p.poll() is None for p in (self.v4_process, self.v5_process))
+                    or is_lock_held(self.root / 'artifacts/rotation.lock')
+                    or is_lock_held(self.root / 'artifacts/v4_gpu.lock')):
+                raise RuntimeError('已有训练任务占用 GPU，请等待释放')
+            python = self.root / '.venv-cuda/Scripts/python.exe'
+            if not python.is_file() or not (self.root / V6_BASE).is_file():
+                raise RuntimeError('缺少 CUDA Python 环境或观者基础权重')
+            root = self.root / V6_RUNS
+            root.mkdir(parents=True, exist_ok=True)
+            output = root / time.strftime('%Y%m%d-%H%M%S')
+            # Draw a new training block below the fixed evaluation seeds.
+            seed = 5_310_000_000 + (time.time_ns() % 150_000) * 512
+            command = [str(python), '-B', '-X', 'utf8', '-u', 'scripts/train_watcher_order.py',
+                       '--output', str(output), '--parent', str(self.root / V6_BASE),
+                       '--train-seed', str(seed), '--games', '512', '--epochs', '24',
+                       '--eval-seed', '5400000000', '--eval-games', '512']
+            with output.with_suffix('.log').open('x', encoding='utf-8') as log:
+                self.v6_process = subprocess.Popen(
+                    command, cwd=self.root, env=dict(os.environ, OMP_NUM_THREADS='1', MKL_NUM_THREADS='1'),
+                    stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                    creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+                self.v6_output = output
+            return {'ok': True}
+
+    def control_v4(self, action):
+        return self._control_rotation('v4', action)
+
+    def control_v5(self, action):
+        return self._control_rotation('v5', action)
+
+    def _control_rotation(self, version, action):
+        label = version.upper()
+        if action not in ('start', 'stop'):
+            raise ValueError(f'未知 {label} 训练操作')
+        directory = self.root / 'reports' / ('search_training_' + version)
+        other = 'v4' if version == 'v5' else 'v5'
+        with self.lock:
+            directory.mkdir(parents=True, exist_ok=True)
+            stop = directory / 'stop'
+            process = getattr(self, version + '_process')
+            running = ((process is not None and process.poll() is None) or is_lock_held(directory / 'coordinator.lock'))
+            if action == 'stop':
+                stop.touch()
+            elif stop.exists() and (running or any(is_lock_held(directory / r / 'worker.lock')
+                                                   for r in ('WATCHER', 'DEFECT'))):
+                raise RuntimeError(f'{label} 正在保存检查点，请等待暂停完成')
+            elif not running:
+                peer = getattr(self, other + '_process')
+                if (self.v6_active() is not None or (peer is not None and peer.poll() is None)
+                        or is_lock_held(self.root / 'artifacts/rotation.lock')
+                        or is_lock_held(self.root / 'reports' / ('search_training_' + other) / 'coordinator.lock')):
+                    raise RuntimeError('已有轮训任务，请先暂停并等待保存完成')
+                python = self.root / '.venv-cuda' / 'Scripts' / 'python.exe'
+                if not python.is_file():
+                    raise RuntimeError(f'没有找到 {label} 的 CUDA Python 环境')
+                stop.unlink(missing_ok=True)
+                env = dict(os.environ, OMP_NUM_THREADS='1', MKL_NUM_THREADS='1')
+                with (directory / 'coordinator.log').open('a', encoding='utf-8') as log:
+                    process = subprocess.Popen(
+                        [str(python), '-B', '-X', 'utf8', '-u', str(self.root / f'scripts/train_{version}.py')],
+                        cwd=self.root, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+                    setattr(self, version + '_process', process)
+            return {'ok': True}
 
     def control_search(self, action):
         if action not in ('start', 'stop'):
@@ -424,6 +534,143 @@ class Reports:
                 result.append({'id': key, 'name': label, 'series': series})
         return result
 
+    def _transformer_training(self, now):
+        directory = self.root / 'reports' / 'search_training_v3'
+        manifest = self.read(directory / 'manifest.json')
+        if not manifest:
+            return None
+        lanes = []
+        running = is_lock_held(directory / 'coordinator.lock')
+        for role in manifest['roles']:
+            folder = directory / role
+            row = self.read(folder / 'progress.json')
+            phase = row.get('phase', 'starting')
+            if phase not in ('failed', 'stopped', 'complete'):
+                active = is_lock_held(folder / 'worker.lock')
+                if (directory / 'stop').exists() or (folder / 'stop').exists():
+                    phase = 'stopping' if active else 'stopped'
+                elif not running and not active:
+                    phase = 'stopped'
+                elif row and now - row.get('heartbeat_at', 0) > 300:
+                    phase = 'stale'
+            lanes.append({**row, 'name': ROLES[role], 'phase': phase})
+        return {'lanes': lanes, 'target': manifest['target'], 'shared_games': manifest['shared_games']}
+
+    def v4_training(self):
+        return self._rotation_training('v4')
+
+    def v5_training(self):
+        return self._rotation_training('v5')
+
+    def v6_training(self):
+        with self.lock:
+            active = None
+            error = None
+            if self.trainer:
+                with self.trainer.lock:
+                    active = self.trainer.v6_active()
+                    process = self.trainer.v6_process
+                    if process is not None and process.poll() and not active:
+                        error = read_last_error(self.trainer.v6_output.with_suffix('.log'), process.returncode)
+            folders = sorted((self.root / V6_RUNS).glob('*/manifest.json'), reverse=True)
+            runs = [self._v6_report(p.parent) for p in folders]
+            original = self.root / V6_HOLDOUT
+            if (original / 'manifest.json').is_file():
+                runs.append(self._v6_report(original))
+            if active and not any(r['id'] == active.name for r in runs):
+                runs.insert(0, self._v6_report(active))
+            return dict(time=time.time(), runs=runs, error=error, running=active.name if active else None,
+                        can_stop=bool(active and active.is_dir()), stop_requested=bool(active and (active / 'stop').exists()))
+
+    def _v6_report(self, directory):
+        original = directory == self.root / V6_HOLDOUT
+        order = Path('reports/spirenet_watcher_20261218/watcher_order.pt') if original else (
+            directory / 'order.pt').relative_to(self.root)
+        config = self.read(directory / 'manifest.json')
+        progress = self.read(directory / 'progress.json')
+        training = config.get('training_seeds', [])
+        seeds = config.get('seeds', [])
+        run = dict(id=directory.name, original=original, source=directory.relative_to(self.root).as_posix(),
+                   parent=V6_BASE.as_posix(), order=order.as_posix(), epochs=config.get('epochs'),
+                   training=len(training), games=len(seeds), progress=progress,
+                   seed_start=min(seeds, default=None), seed_end=max(seeds, default=None))
+        summary = self.read(directory / 'summary.json')
+        fit = self.read(directory / 'fit.json')
+        if fit and (not summary or fit.get('sha256') == summary.get('sha256')):
+            run['fit'] = fit
+        if not summary:
+            return run
+        if (not seeds or not training or len(set(seeds)) != len(seeds) or not set(training).isdisjoint(seeds)
+                or any(summary.get(model, {}).get('games') != len(seeds) for model in ('parent', 'student'))
+                or summary.get('changes', {}).get('n') != len(seeds)):
+            run['error'] = '训练和评估种子重叠，或配对局数与清单不符，已隐藏评测结果。'
+            return run
+        run.update(summary=summary, parent_sha256=config.get('parent_sha256'),
+                   weights_ok=checkpoint_matches(self.root / V6_BASE, config.get('parent_sha256'))
+                   and checkpoint_matches(self.root / order, summary.get('sha256')))
+        verification = self.read(directory / 'verification.json')
+        if all(verification.get(model, {}).get('games') == len(seeds) for model in ('parent', 'student')):
+            run['verification'] = verification
+        return run
+
+    def _rotation_training(self, version):
+        with self.lock:
+            directory = self.root / 'reports' / ('search_training_' + version)
+            config = self.read(directory / 'manifest.json')
+            rotation = self.read(directory / 'rotation.json')
+            now = time.time()
+            running = is_lock_held(directory / 'coordinator.lock')
+            stopping = (directory / 'stop').exists()
+            error = None
+            child = getattr(self.trainer, version + '_process', None)
+            if child is not None:
+                code = child.poll()
+                running |= code is None
+                if code and not running:
+                    error = read_last_error(directory / 'coordinator.log', code)
+            lanes = []
+            for role in ('WATCHER', 'DEFECT'):
+                folder = directory / role
+                active = is_lock_held(folder / 'worker.lock')
+                row = self.read(folder / 'progress.json')
+                committed = self.read(folder / 'commit.json')
+                phase = row.get('phase', 'starting')
+                if not active:
+                    # A crash may leave a heartbeat beyond the durable checkpoint.
+                    for key in ('counts', 'updates', 'history', 'evaluations', 'window', 'targets', 'learner'):
+                        if key in committed:
+                            row = {**row, key: committed[key]}
+                    if not committed:
+                        row = {**row, 'counts': {}, 'updates': 0, 'history': [], 'window': {}}
+                    if committed.get('counts', {}).get('games') == config.get('target', 50_000):
+                        phase = 'complete'
+                    elif phase != 'failed':
+                        phase = 'starting' if running and not stopping else 'stopped'
+                elif stopping:
+                    phase = 'stopping'
+                elif phase not in ('complete', 'failed', 'stopped') and now - row.get('heartbeat_at', now) > 300:
+                    phase = 'stale'
+                if rotation and not stopping and phase != 'complete':
+                    if role in rotation.get('disabled', []):
+                        phase = 'quarantined'
+                    elif (folder / 'stop').exists():
+                        phase = 'stopping' if active else 'stopped'
+                    elif running and not active and role != rotation.get('role'):
+                        phase = 'queued'
+                    elif running and role == rotation.get('role'):
+                        state = rotation.get('phase')
+                        if state in ('warning', 'recovering', 'waiting_for_memory', 'waiting_for_release'):
+                            phase = 'stale' if state == 'warning' else state
+                        elif not active and phase != 'failed':
+                            phase = 'starting'
+                lanes.append({**row, 'character': role, 'name': ROLES[role], 'phase': phase,
+                              'saved': committed.get('counts', {}).get('games', 0), 'active': active})
+            return {'time': now, 'lanes': lanes, 'target': config.get('target', 50_000), 'rotation': rotation,
+                    'version': version, 'practice': config.get('practice'), 'encoder': config.get('encoder'),
+                    'running': running or any(a['active'] for a in lanes), 'stop_requested': stopping,
+                    'initialized': bool(config), 'error': error, 'window_games': config.get('window_games', 250),
+                    'eval_interval': config.get('eval_interval', 1000)}
+
     def search_training(self):
         with self.lock:
             directory = self.root / 'reports' / 'search_training_v2'
@@ -448,7 +695,7 @@ class Reports:
                              'reward': reward, 'history': [r for r in commit.get('history', [])
                                                            if r['update'] <= progress.get('updates', 0)]})
             return {'time': now, 'settings': manifest.get('settings', {}), 'arms': arms,
-                    'running': running, 'stop_requested': stopping}
+                    'running': running, 'stop_requested': stopping, 'v3': self._transformer_training(now)}
 
     def snapshot(self, diagnostics=False):
         with self.lock:
@@ -543,6 +790,15 @@ class Handler(BaseHTTPRequestHandler):
             if path in FILES:
                 filename, mime = FILES[path]
                 body = (ASSETS / filename).read_bytes()
+            elif path == '/api/v4-training':
+                self._send_json(200, self.server.reports.v4_training())
+                return
+            elif path == '/api/v5-training':
+                self._send_json(200, self.server.reports.v5_training())
+                return
+            elif path == '/api/v6-training':
+                self._send_json(200, self.server.reports.v6_training())
+                return
             elif path == '/api/search-training':
                 self._send_json(200, self.server.reports.search_training())
                 return
@@ -567,10 +823,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.partition('?')[0]
-        if path not in ('/api/training', '/api/search-training'):
+        if path not in ('/api/training', '/api/search-training', '/api/v4-training', '/api/v5-training', '/api/v6-training'):
             self.send_error(404)
             return
-        if path == '/api/search-training' and (self.headers.get_content_type() != 'application/json'
+        if path != '/api/training' and (self.headers.get_content_type() != 'application/json'
                 or self.headers.get('Origin') not in (None, f'http://127.0.0.1:{self.server.server_port}',
                                                       f'http://localhost:{self.server.server_port}')):
             self._send_json(403, {'ok': False, 'error': '仅允许本机看板控制训练'})
@@ -590,7 +846,10 @@ class Handler(BaseHTTPRequestHandler):
             group = str(payload.get('group', ''))
             arm = str(payload.get('arm', ''))
             action = str(payload.get('action', ''))
-            result = (self.server.trainer.control_search(action) if path == '/api/search-training'
+            result = (self.server.trainer.control_v4(action) if path == '/api/v4-training'
+                      else self.server.trainer.control_v5(action) if path == '/api/v5-training'
+                      else self.server.trainer.control_v6(action) if path == '/api/v6-training'
+                      else self.server.trainer.control_search(action) if path == '/api/search-training'
                       else self.server.trainer.control(self.server.reports, group, arm, action))
             self._send_json(200, result)
         except ValueError as exc:

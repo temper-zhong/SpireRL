@@ -42,6 +42,12 @@ def load(path, default=None):
 def arm_settings(manifest, name):
     settings = dict(manifest['settings'])
     settings['device'] = manifest.get('arm_devices', {}).get(name, settings['device'])
+    for key in ('learning_rate', 'strategic_lambda', 'kl_lr_target'):
+        if key in settings:
+            value = settings[key]
+            if (type(value) not in (int, float) or not math.isfinite(value)
+                    or not (0 <= value <= 1 if key == 'strategic_lambda' else value > 0)):
+                raise ValueError(f'Invalid {key}: {value}')
     return settings
 
 
@@ -184,8 +190,9 @@ class SearchTeacher:
             return
         # Accrue one opportunity at the original interval. Only a count can
         # cross rollout boundaries. Never keep states or logits across updates.
-        self.planner.stats['teacher_budget'] += 1
-        self.pending += 1
+        opportunities = self.settings.get('teacher_opportunities', 1)
+        self.planner.stats['teacher_budget'] += opportunities
+        self.pending += opportunities
         size = min(self.batch_size, len(obs))
         if self.pending < size:
             return
@@ -326,6 +333,10 @@ def train(directory, name):
                            character=character, resume_training=True)
     if trainer.total_updates != commit.get('updates', 0):
         raise RuntimeError('Model update disagrees with the saved counters')
+    if 'learning_rate' in settings:
+        trainer.set_lr(settings['learning_rate'])
+    ppo_options = {k: settings[k] for k in ('strategic_lambda', 'kl_lr_target') if k in settings}
+    ppo_settings = dict(learning_rate=trainer.get_lr(), **ppo_options)
     trainer.cuda_graph_ppo = trainer.device.type == 'cuda' and settings.get('cuda_graph_ppo', True)
     use_native = settings.get('native_features', 'auto')
     cpu_policy = (CpuRolloutPolicy(trainer, native_features=use_native)
@@ -351,7 +362,7 @@ def train(directory, name):
     def status(phase):
         publish_progress(dest / 'progress.json', {
             'training_revision': TRAINING_REVISION, 'generation': generation, 'teacher_batch_size': teacher.batch_size,
-            'openings': openings,
+            'openings': openings, 'ppo': ppo_settings,
             'phase': phase, 'character': character, 'reward': variant, 'pid': os.getpid(), 'heartbeat_at': time.time(),
             'device': str(trainer.device), 'rollout_device': str(rollout_policy.device),
             'cuda_graph_ppo': getattr(trainer, '_gradient_graph', None) is not None,
@@ -417,7 +428,7 @@ def train(directory, name):
                                       pin_observations=trainer.device.type == 'cuda')
             t2 = time.perf_counter()
             if len(batch) >= 2:
-                stats = update_ppo(trainer, batch)
+                stats = update_ppo(trainer, batch, **ppo_options)
                 t3 = time.perf_counter()
                 examples, loss = teacher.teach()
                 t4 = time.perf_counter()
@@ -427,7 +438,9 @@ def train(directory, name):
                 timings.update(sync=0.0, rollout=round(1000 * (t2 - t1), 2),
                                search=round(1000 * teacher.search_seconds, 2), ppo=round(1000 * (t3 - t2), 2),
                                distill=round(1000 * (t4 - t3), 2))
-                diagnostics = {k: float(stats[k]) for k in ('pg_loss', 'vf_loss', 'approx_kl', 'normalized_entropy')}
+                diagnostics = {k: float(stats[k]) for k in (
+                    'pg_loss', 'vf_loss', 'approx_kl', 'normalized_entropy', 'clip_fraction',
+                    'lr', 'early_stop', 'peak_choice_kl', 'min_lr_scale') if k in stats}
                 if loss is not None:
                     diagnostics.update(distill_loss=loss, distill_kl=teacher.last_kl)
             else:
@@ -448,7 +461,7 @@ def train(directory, name):
                 raise RuntimeError('Episode seed journal disagrees with the training count')
             journals[session.name] = {'starts': starts.total_records, 'episodes': endings.total_records,
                                       'training_revision': TRAINING_REVISION, 'teacher_batch_size': teacher.batch_size,
-                                      'native_features': native_features}
+                                      'native_features': native_features, 'ppo': ppo_settings}
             window.update(delta)
             counts.update(decisions=len(batch), distill_examples=examples, distill_updates=int(examples > 0))
             if cpu_policy is not None and len(batch) >= 2:

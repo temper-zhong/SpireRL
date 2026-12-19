@@ -1,0 +1,1058 @@
+{
+  "source_sha256": "5431e02ad0925c16f26990ccb7f8fee6bd5821497aa36e39e18c8737c446bd66",
+  "probe": {
+    "seed": 71000000,
+    "decisions": 16384,
+    "strategic_choices": 3722,
+    "paired": 3564,
+    "groups": {
+      "all": {
+        "count": 3564,
+        "median_gap": 20.0,
+        "p90_gap": 42.0,
+        "64": {
+          "direct": 2330,
+          "share": 0.6537598204264871,
+          "mean_standard": 0.25969616298007625,
+          "mean_split": 0.5739027767313177
+        },
+        "128": {
+          "direct": 2983,
+          "share": 0.8369809203142536,
+          "mean_standard": 0.306536429601877,
+          "mean_split": 0.7258846994056277
+        },
+        "256": {
+          "direct": 3338,
+          "share": 0.9365881032547699,
+          "mean_standard": 0.32258914216446766,
+          "mean_split": 0.8035141405081362
+        },
+        "512": {
+          "direct": 3564,
+          "share": 1.0,
+          "mean_standard": 0.337016932956059,
+          "mean_split": 0.8550651112978217
+        }
+      },
+      "map": {
+        "count": 852,
+        "median_gap": 18.0,
+        "p90_gap": 43.0,
+        "64": {
+          "direct": 573,
+          "share": 0.6725352112676056,
+          "mean_standard": 0.2896442169570511,
+          "mean_split": 0.6029113182234068
+        },
+        "128": {
+          "direct": 717,
+          "share": 0.8415492957746479,
+          "mean_standard": 0.33721676404209394,
+          "mean_split": 0.7463715681614604
+        },
+        "256": {
+          "direct": 792,
+          "share": 0.9295774647887324,
+          "mean_standard": 0.3494952028577121,
+          "mean_split": 0.8150829279337309
+        },
+        "512": {
+          "direct": 852,
+          "share": 1.0,
+          "mean_standard": 0.36631415863162486,
+          "mean_split": 0.8735245037296338
+        }
+      },
+      "rewards": {
+        "count": 1748,
+        "median_gap": 21.0,
+        "p90_gap": 42.0,
+        "64": {
+          "direct": 1130,
+          "share": 0.6464530892448512,
+          "mean_standard": 0.24309626237835966,
+          "mean_split": 0.5599826017717454
+        },
+        "128": {
+          "direct": 1459,
+          "share": 0.8346681922196796,
+          "mean_standard": 0.28855576511829373,
+          "mean_split": 0.7141674514768891
+        },
+        "256": {
+          "direct": 1640,
+          "share": 0.9382151029748284,
+          "mean_standard": 0.30631204741751866,
+          "mean_split": 0.7944509086560513
+        },
+        "512": {
+          "direct": 1748,
+          "share": 1.0,
+          "mean_standard": 0.3182516447501894,
+          "mean_split": 0.84344341494835
+        }
+      },
+      "shops": {
+        "count": 247,
+        "median_gap": 19.0,
+        "p90_gap": 43.0,
+        "64": {
+          "direct": 156,
+          "share": 0.631578947368421,
+          "mean_standard": 0.24801985763739237,
+          "mean_split": 0.5533043486363548
+        },
+        "128": {
+          "direct": 202,
+          "share": 0.8178137651821862,
+          "mean_standard": 0.2888758694517054,
+          "mean_split": 0.7038217477818496
+        },
+        "256": {
+          "direct": 224,
+          "share": 0.9068825910931174,
+          "mean_standard": 0.30431942493300423,
+          "mean_split": 0.7732491379501027
+        },
+        "512": {
+          "direct": 247,
+          "share": 1.0,
+          "mean_standard": 0.33290503152243345,
+          "mean_split": 0.8504186720192215
+        }
+      },
+      "rests": {
+        "count": 200,
+        "median_gap": 25.0,
+        "p90_gap": 54.0,
+        "64": {
+          "direct": 112,
+          "share": 0.56,
+          "mean_standard": 0.20042532309798958,
+          "mean_split": 0.488016472502385
+        },
+        "128": {
+          "direct": 155,
+          "share": 0.775,
+          "mean_standard": 0.24560831031299127,
+          "mean_split": 0.6651190237506086
+        },
+        "256": {
+          "direct": 188,
+          "share": 0.94,
+          "mean_standard": 0.26568833384771584,
+          "mean_split": 0.7942179621302173
+        },
+        "512": {
+          "direct": 200,
+          "share": 1.0,
+          "mean_standard": 0.2784863085067063,
+          "mean_split": 0.8435463657810405
+        }
+      }
+    }
+  },
+  "panels": {
+    "lr": {
+      "seed": 90000000,
+      "games": 256,
+      "train_seed": 70000000,
+      "device": "cpu",
+      "initial": {
+        "games": 256,
+        "mean_floor": 29.359,
+        "act2_reached": 202,
+        "wins": 3,
+        "truncated": 0,
+        "act3": 43
+      },
+      "policies": {
+        "control": {
+          "sha256": "4ace26d1c2bcd26b3d68a97edaa0fc6f004850dcd56ae467c3f2badc60ff1c77",
+          "evaluation": {
+            "games": 256,
+            "mean_floor": 28.992,
+            "act2_reached": 197,
+            "wins": 3,
+            "truncated": 0,
+            "act3": 38
+          },
+          "training": {
+            "lr": 0.0001,
+            "seconds": 410.55,
+            "native_features": true,
+            "decisions": 65536,
+            "strategic_choices": 13784,
+            "combat_choices": 40664,
+            "teacher_examples": 970,
+            "episodes": 163,
+            "early_stop": 0.0,
+            "approx_kl": 0.003275705641527793,
+            "clip_fraction": 0.033390045166015625,
+            "vf_loss": 0.6141290811610816,
+            "normalized_entropy": 0.36950001362129115
+          },
+          "vs_initial": {
+            "floor": {
+              "mean": -0.3671875,
+              "ci95": [
+                -1.5859375,
+                0.8633789062499986
+              ]
+            },
+            "act2": {
+              "delta_pp": -1.953,
+              "lost": 23,
+              "gained": 18
+            },
+            "act3": {
+              "delta_pp": -1.953,
+              "lost": 27,
+              "gained": 22
+            },
+            "win": {
+              "delta_pp": 0.0,
+              "lost": 3,
+              "gained": 3
+            }
+          }
+        },
+        "split": {
+          "sha256": "52abe9c634ca452fd26a911309ae72b7dab2d373d6fc087b4187ad810312202f",
+          "evaluation": {
+            "games": 256,
+            "mean_floor": 29.703,
+            "act2_reached": 213,
+            "wins": 0,
+            "truncated": 0,
+            "act3": 35
+          },
+          "training": {
+            "lr": 0.0001,
+            "strategic_lambda": 0.99,
+            "seconds": 455.81,
+            "native_features": true,
+            "decisions": 65536,
+            "strategic_choices": 14045,
+            "combat_choices": 40404,
+            "teacher_examples": 959,
+            "episodes": 169,
+            "early_stop": 0.0,
+            "approx_kl": 0.0034834900518916356,
+            "clip_fraction": 0.02989959716796875,
+            "vf_loss": 0.7495407692549634,
+            "normalized_entropy": 0.36599400552222505
+          },
+          "vs_initial": {
+            "floor": {
+              "mean": 0.34375,
+              "ci95": [
+                -0.82421875,
+                1.546875
+              ]
+            },
+            "act2": {
+              "delta_pp": 4.297,
+              "lost": 11,
+              "gained": 22
+            },
+            "act3": {
+              "delta_pp": -3.125,
+              "lost": 28,
+              "gained": 20
+            },
+            "win": {
+              "delta_pp": -1.172,
+              "lost": 3,
+              "gained": 0
+            }
+          },
+          "vs_control": {
+            "floor": {
+              "mean": 0.7109375,
+              "ci95": [
+                -0.40625,
+                1.82421875
+              ]
+            },
+            "act2": {
+              "delta_pp": 6.25,
+              "lost": 11,
+              "gained": 27
+            },
+            "act3": {
+              "delta_pp": -1.172,
+              "lost": 20,
+              "gained": 17
+            },
+            "win": {
+              "delta_pp": -1.172,
+              "lost": 3,
+              "gained": 0
+            }
+          }
+        },
+        "double": {
+          "sha256": "9803dd0e3d86ac07500b044e06e402f154ead40b94570bc08059f83f441ecc47",
+          "evaluation": {
+            "games": 256,
+            "mean_floor": 28.34,
+            "act2_reached": 196,
+            "wins": 1,
+            "truncated": 0,
+            "act3": 32
+          },
+          "training": {
+            "lr": 0.0002,
+            "seconds": 521.17,
+            "native_features": true,
+            "decisions": 65536,
+            "strategic_choices": 13944,
+            "combat_choices": 40209,
+            "teacher_examples": 963,
+            "episodes": 168,
+            "early_stop": 3.0,
+            "approx_kl": 0.008053953303971184,
+            "clip_fraction": 0.06535720825195312,
+            "vf_loss": 0.4675786274165148,
+            "normalized_entropy": 0.3605583067110274
+          },
+          "vs_initial": {
+            "floor": {
+              "mean": -1.01953125,
+              "ci95": [
+                -2.14453125,
+                0.1328125
+              ]
+            },
+            "act2": {
+              "delta_pp": -2.344,
+              "lost": 26,
+              "gained": 20
+            },
+            "act3": {
+              "delta_pp": -4.297,
+              "lost": 28,
+              "gained": 17
+            },
+            "win": {
+              "delta_pp": -0.781,
+              "lost": 3,
+              "gained": 1
+            }
+          },
+          "vs_control": {
+            "floor": {
+              "mean": -0.65234375,
+              "ci95": [
+                -1.78515625,
+                0.5234375
+              ]
+            },
+            "act2": {
+              "delta_pp": -0.391,
+              "lost": 24,
+              "gained": 23
+            },
+            "act3": {
+              "delta_pp": -2.344,
+              "lost": 21,
+              "gained": 15
+            },
+            "win": {
+              "delta_pp": -0.781,
+              "lost": 3,
+              "gained": 1
+            }
+          }
+        },
+        "damped": {
+          "sha256": "067283db9a93c569f182424168365d70e1518a43860a0c904665d77558d48039",
+          "evaluation": {
+            "games": 256,
+            "mean_floor": 29.293,
+            "act2_reached": 204,
+            "wins": 1,
+            "truncated": 0,
+            "act3": 40
+          },
+          "training": {
+            "lr": 0.0002,
+            "kl_lr_target": 0.01,
+            "seconds": 438.28,
+            "native_features": true,
+            "decisions": 65536,
+            "strategic_choices": 13917,
+            "combat_choices": 40624,
+            "teacher_examples": 957,
+            "episodes": 163,
+            "early_stop": 1.0,
+            "approx_kl": 0.006115907891919885,
+            "clip_fraction": 0.06303151448567709,
+            "vf_loss": 0.46152669713531697,
+            "normalized_entropy": 0.3740445249616945,
+            "damped_updates": 21,
+            "peak_choice_kl": 0.03037527111533702
+          },
+          "vs_initial": {
+            "floor": {
+              "mean": -0.06640625,
+              "ci95": [
+                -1.32421875,
+                1.2265625
+              ]
+            },
+            "act2": {
+              "delta_pp": 0.781,
+              "lost": 20,
+              "gained": 22
+            },
+            "act3": {
+              "delta_pp": -1.172,
+              "lost": 26,
+              "gained": 23
+            },
+            "win": {
+              "delta_pp": -0.781,
+              "lost": 3,
+              "gained": 1
+            }
+          },
+          "vs_control": {
+            "floor": {
+              "mean": 0.30078125,
+              "ci95": [
+                -1.00400390625,
+                1.61328125
+              ]
+            },
+            "act2": {
+              "delta_pp": 2.734,
+              "lost": 20,
+              "gained": 27
+            },
+            "act3": {
+              "delta_pp": 0.781,
+              "lost": 21,
+              "gained": 23
+            },
+            "win": {
+              "delta_pp": -0.781,
+              "lost": 2,
+              "gained": 0
+            }
+          }
+        }
+      },
+      "damped_vs_double": {
+        "floor": {
+          "mean": 0.953125,
+          "ci95": [
+            -0.3008789062499999,
+            2.21875
+          ]
+        },
+        "act2": {
+          "delta_pp": 3.125,
+          "lost": 18,
+          "gained": 26
+        },
+        "act3": {
+          "delta_pp": 3.125,
+          "lost": 18,
+          "gained": 26
+        },
+        "win": {
+          "delta_pp": 0.0,
+          "lost": 1,
+          "gained": 1
+        }
+      }
+    },
+    "horizon": {
+      "seed": 91000000,
+      "games": 256,
+      "train_seed": 72000000,
+      "device": "cuda",
+      "initial": {
+        "games": 256,
+        "mean_floor": 30.738,
+        "act2_reached": 217,
+        "wins": 2,
+        "truncated": 0,
+        "act3": 49
+      },
+      "policies": {
+        "control": {
+          "sha256": "5c307f4996bbac7def4a8cd949b6cd220369feb73f3718174ffb8eba3f60375c",
+          "evaluation": {
+            "games": 256,
+            "mean_floor": 30.656,
+            "act2_reached": 209,
+            "wins": 2,
+            "truncated": 0,
+            "act3": 61
+          },
+          "training": {
+            "lr": 0.0001,
+            "seconds": 60.07,
+            "layout": {
+              "num_envs": 32,
+              "horizon": 64,
+              "teacher_interval": 2
+            },
+            "native_features": true,
+            "decisions": 65536,
+            "strategic_choices": 13703,
+            "combat_choices": 40550,
+            "teacher_examples": 953,
+            "episodes": 161,
+            "early_stop": 0.0,
+            "approx_kl": 0.0025989710322704695,
+            "clip_fraction": 0.033710479736328125,
+            "vf_loss": 0.5112969571273425,
+            "normalized_entropy": 0.36299802153371274
+          },
+          "vs_initial": {
+            "floor": {
+              "mean": -0.08203125,
+              "ci95": [
+                -1.33984375,
+                1.13671875
+              ]
+            },
+            "act2": {
+              "delta_pp": -3.125,
+              "lost": 19,
+              "gained": 11
+            },
+            "act3": {
+              "delta_pp": 4.688,
+              "lost": 26,
+              "gained": 38
+            },
+            "win": {
+              "delta_pp": 0.0,
+              "lost": 2,
+              "gained": 2
+            }
+          }
+        },
+        "split": {
+          "sha256": "27755b63a3589e92ee5df626e5e1a11aaf6587d8f5b4e61eaf3d88fe0fe57bd2",
+          "evaluation": {
+            "games": 256,
+            "mean_floor": 30.363,
+            "act2_reached": 218,
+            "wins": 3,
+            "truncated": 0,
+            "act3": 43
+          },
+          "training": {
+            "lr": 0.0001,
+            "strategic_lambda": 0.99,
+            "seconds": 62.28,
+            "layout": {
+              "num_envs": 32,
+              "horizon": 64,
+              "teacher_interval": 2
+            },
+            "native_features": true,
+            "decisions": 65536,
+            "strategic_choices": 13987,
+            "combat_choices": 39803,
+            "teacher_examples": 965,
+            "episodes": 180,
+            "early_stop": 0.0,
+            "approx_kl": 0.0032025038751299917,
+            "clip_fraction": 0.026439666748046875,
+            "vf_loss": 0.7602053363079904,
+            "normalized_entropy": 0.3628221212711651
+          },
+          "vs_initial": {
+            "floor": {
+              "mean": -0.375,
+              "ci95": [
+                -1.62109375,
+                0.8516601562499986
+              ]
+            },
+            "act2": {
+              "delta_pp": 0.391,
+              "lost": 13,
+              "gained": 14
+            },
+            "act3": {
+              "delta_pp": -2.344,
+              "lost": 30,
+              "gained": 24
+            },
+            "win": {
+              "delta_pp": 0.391,
+              "lost": 2,
+              "gained": 3
+            }
+          },
+          "vs_control": {
+            "floor": {
+              "mean": -0.29296875,
+              "ci95": [
+                -1.55859375,
+                0.9765625
+              ]
+            },
+            "act2": {
+              "delta_pp": 3.516,
+              "lost": 13,
+              "gained": 22
+            },
+            "act3": {
+              "delta_pp": -7.031,
+              "lost": 35,
+              "gained": 17
+            },
+            "win": {
+              "delta_pp": 0.391,
+              "lost": 2,
+              "gained": 3
+            }
+          }
+        },
+        "long": {
+          "sha256": "d2ea8bc2f127a616571ab479d39a859e77d081bfb9e3c1dfd2c27d0ff8a7e28b",
+          "evaluation": {
+            "games": 256,
+            "mean_floor": 30.52,
+            "act2_reached": 206,
+            "wins": 5,
+            "truncated": 0,
+            "act3": 54
+          },
+          "training": {
+            "lr": 0.0001,
+            "seconds": 71.46,
+            "layout": {
+              "num_envs": 16,
+              "horizon": 128,
+              "teacher_interval": 4
+            },
+            "native_features": true,
+            "decisions": 65536,
+            "strategic_choices": 13683,
+            "combat_choices": 40495,
+            "teacher_examples": 952,
+            "episodes": 169,
+            "early_stop": 0.0,
+            "approx_kl": 0.0025648200596180004,
+            "clip_fraction": 0.0308837890625,
+            "vf_loss": 0.6167196937749395,
+            "normalized_entropy": 0.3689266699948348
+          },
+          "vs_initial": {
+            "floor": {
+              "mean": -0.21875,
+              "ci95": [
+                -1.48046875,
+                0.98046875
+              ]
+            },
+            "act2": {
+              "delta_pp": -4.297,
+              "lost": 24,
+              "gained": 13
+            },
+            "act3": {
+              "delta_pp": 1.953,
+              "lost": 25,
+              "gained": 30
+            },
+            "win": {
+              "delta_pp": 1.172,
+              "lost": 1,
+              "gained": 4
+            }
+          },
+          "vs_control": {
+            "floor": {
+              "mean": -0.13671875,
+              "ci95": [
+                -1.32041015625,
+                1.0859375
+              ]
+            },
+            "act2": {
+              "delta_pp": -1.172,
+              "lost": 22,
+              "gained": 19
+            },
+            "act3": {
+              "delta_pp": -2.734,
+              "lost": 30,
+              "gained": 23
+            },
+            "win": {
+              "delta_pp": 1.172,
+              "lost": 1,
+              "gained": 4
+            }
+          }
+        },
+        "long_split": {
+          "sha256": "5ecfeef49a9c5ed137dba80c7ec4e34b9e798833ec42955760734cafe6992927",
+          "evaluation": {
+            "games": 256,
+            "mean_floor": 29.723,
+            "act2_reached": 208,
+            "wins": 2,
+            "truncated": 0,
+            "act3": 47
+          },
+          "training": {
+            "lr": 0.0001,
+            "strategic_lambda": 0.99,
+            "seconds": 74.15,
+            "layout": {
+              "num_envs": 16,
+              "horizon": 128,
+              "teacher_interval": 4
+            },
+            "native_features": true,
+            "decisions": 65536,
+            "strategic_choices": 13914,
+            "combat_choices": 40287,
+            "teacher_examples": 953,
+            "episodes": 177,
+            "early_stop": 0.0,
+            "approx_kl": 0.004044632837604922,
+            "clip_fraction": 0.0238037109375,
+            "vf_loss": 1.3133740500488784,
+            "normalized_entropy": 0.37531215214403346
+          },
+          "vs_initial": {
+            "floor": {
+              "mean": -1.015625,
+              "ci95": [
+                -2.30869140625,
+                0.21875
+              ]
+            },
+            "act2": {
+              "delta_pp": -3.516,
+              "lost": 23,
+              "gained": 14
+            },
+            "act3": {
+              "delta_pp": -0.781,
+              "lost": 30,
+              "gained": 28
+            },
+            "win": {
+              "delta_pp": 0.0,
+              "lost": 2,
+              "gained": 2
+            }
+          },
+          "vs_control": {
+            "floor": {
+              "mean": -0.93359375,
+              "ci95": [
+                -2.1875,
+                0.3046875
+              ]
+            },
+            "act2": {
+              "delta_pp": -0.391,
+              "lost": 19,
+              "gained": 18
+            },
+            "act3": {
+              "delta_pp": -5.469,
+              "lost": 31,
+              "gained": 17
+            },
+            "win": {
+              "delta_pp": 0.0,
+              "lost": 1,
+              "gained": 1
+            }
+          }
+        }
+      },
+      "long_split_vs_long": {
+        "floor": {
+          "mean": -0.796875,
+          "ci95": [
+            -2.109375,
+            0.48828125
+          ]
+        },
+        "act2": {
+          "delta_pp": 0.781,
+          "lost": 21,
+          "gained": 23
+        },
+        "act3": {
+          "delta_pp": -2.734,
+          "lost": 33,
+          "gained": 26
+        },
+        "win": {
+          "delta_pp": -1.172,
+          "lost": 5,
+          "gained": 2
+        }
+      }
+    },
+    "holdout": {
+      "seed": 92000000,
+      "games": 1024,
+      "initial": {
+        "games": 1024,
+        "mean_floor": 29.473,
+        "act2_reached": 853,
+        "wins": 2,
+        "truncated": 0,
+        "act3": 152
+      },
+      "policies": {
+        "control": {
+          "sha256": "5c307f4996bbac7def4a8cd949b6cd220369feb73f3718174ffb8eba3f60375c",
+          "evaluation": {
+            "games": 1024,
+            "mean_floor": 29.081,
+            "act2_reached": 833,
+            "wins": 3,
+            "truncated": 0,
+            "act3": 139
+          },
+          "vs_initial": {
+            "floor": {
+              "mean": -0.3916015625,
+              "ci95": [
+                -0.9794921875,
+                0.1728515625
+              ]
+            },
+            "act2": {
+              "delta_pp": -1.953,
+              "lost": 102,
+              "gained": 82
+            },
+            "act3": {
+              "delta_pp": -1.27,
+              "lost": 88,
+              "gained": 75
+            },
+            "win": {
+              "delta_pp": 0.098,
+              "lost": 2,
+              "gained": 3
+            }
+          }
+        },
+        "long": {
+          "sha256": "d2ea8bc2f127a616571ab479d39a859e77d081bfb9e3c1dfd2c27d0ff8a7e28b",
+          "evaluation": {
+            "games": 1024,
+            "mean_floor": 30.026,
+            "act2_reached": 872,
+            "wins": 4,
+            "truncated": 0,
+            "act3": 166
+          },
+          "vs_initial": {
+            "floor": {
+              "mean": 0.5537109375,
+              "ci95": [
+                0.01171875,
+                1.0927734375
+              ]
+            },
+            "act2": {
+              "delta_pp": 1.855,
+              "lost": 62,
+              "gained": 81
+            },
+            "act3": {
+              "delta_pp": 1.367,
+              "lost": 76,
+              "gained": 90
+            },
+            "win": {
+              "delta_pp": 0.195,
+              "lost": 1,
+              "gained": 3
+            }
+          },
+          "vs_control": {
+            "floor": {
+              "mean": 0.9453125,
+              "ci95": [
+                0.359375,
+                1.54296875
+              ]
+            },
+            "act2": {
+              "delta_pp": 3.809,
+              "lost": 70,
+              "gained": 109
+            },
+            "act3": {
+              "delta_pp": 2.637,
+              "lost": 83,
+              "gained": 110
+            },
+            "win": {
+              "delta_pp": 0.098,
+              "lost": 1,
+              "gained": 2
+            }
+          }
+        },
+        "split": {
+          "sha256": "27755b63a3589e92ee5df626e5e1a11aaf6587d8f5b4e61eaf3d88fe0fe57bd2",
+          "evaluation": {
+            "games": 1024,
+            "mean_floor": 29.548,
+            "act2_reached": 863,
+            "wins": 6,
+            "truncated": 0,
+            "act3": 144
+          },
+          "vs_initial": {
+            "floor": {
+              "mean": 0.0751953125,
+              "ci95": [
+                -0.517578125,
+                0.6748291015624996
+              ]
+            },
+            "act2": {
+              "delta_pp": 0.977,
+              "lost": 75,
+              "gained": 85
+            },
+            "act3": {
+              "delta_pp": -0.781,
+              "lost": 86,
+              "gained": 78
+            },
+            "win": {
+              "delta_pp": 0.391,
+              "lost": 0,
+              "gained": 4
+            }
+          },
+          "vs_control": {
+            "floor": {
+              "mean": 0.466796875,
+              "ci95": [
+                -0.09182128906249998,
+                1.0488525390624996
+              ]
+            },
+            "act2": {
+              "delta_pp": 2.93,
+              "lost": 72,
+              "gained": 102
+            },
+            "act3": {
+              "delta_pp": 0.488,
+              "lost": 79,
+              "gained": 84
+            },
+            "win": {
+              "delta_pp": 0.293,
+              "lost": 2,
+              "gained": 5
+            }
+          }
+        },
+        "long_split": {
+          "sha256": "5ecfeef49a9c5ed137dba80c7ec4e34b9e798833ec42955760734cafe6992927",
+          "evaluation": {
+            "games": 1024,
+            "mean_floor": 29.69,
+            "act2_reached": 843,
+            "wins": 9,
+            "truncated": 0,
+            "act3": 166
+          },
+          "vs_initial": {
+            "floor": {
+              "mean": 0.2177734375,
+              "ci95": [
+                -0.3916259765625,
+                0.8330322265624996
+              ]
+            },
+            "act2": {
+              "delta_pp": -0.977,
+              "lost": 95,
+              "gained": 85
+            },
+            "act3": {
+              "delta_pp": 1.367,
+              "lost": 86,
+              "gained": 100
+            },
+            "win": {
+              "delta_pp": 0.684,
+              "lost": 1,
+              "gained": 8
+            }
+          },
+          "vs_control": {
+            "floor": {
+              "mean": 0.609375,
+              "ci95": [
+                0.0224609375,
+                1.2080322265624996
+              ]
+            },
+            "act2": {
+              "delta_pp": 0.977,
+              "lost": 85,
+              "gained": 95
+            },
+            "act3": {
+              "delta_pp": 2.637,
+              "lost": 69,
+              "gained": 96
+            },
+            "win": {
+              "delta_pp": 0.586,
+              "lost": 2,
+              "gained": 8
+            }
+          }
+        }
+      },
+      "long_split_vs_long": {
+        "floor": {
+          "mean": -0.3359375,
+          "ci95": [
+            -0.935595703125,
+            0.2607421875
+          ]
+        },
+        "act2": {
+          "delta_pp": -2.832,
+          "lost": 97,
+          "gained": 68
+        },
+        "act3": {
+          "delta_pp": 0.0,
+          "lost": 92,
+          "gained": 92
+        },
+        "win": {
+          "delta_pp": 0.488,
+          "lost": 2,
+          "gained": 7
+        }
+      }
+    }
+  }
+}

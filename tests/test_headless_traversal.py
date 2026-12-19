@@ -145,6 +145,11 @@ class TraversalTests(unittest.TestCase):
         self.assertEqual((predict.call_count, critic.call_count), (1, 2))
         for previous, call in zip(leaf_batches, critic.call_args_list, strict=True):
             np.testing.assert_array_equal(call.args[0], previous)
+        critic.reset_mock()
+        combined.batch_leaves = True
+        self.assertEqual(combined.choose_many(env, [1, 0], [self.logits] * 2, [self.legal] * 2), expected)
+        self.assertEqual(critic.call_count, 1)
+        np.testing.assert_array_equal(critic.call_args.args[0], np.concatenate(leaf_batches))
 
     def test_value_head_scores_live_leaves_without_overriding_terminal_loss(self):
         n = self.native

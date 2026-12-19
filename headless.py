@@ -21,6 +21,11 @@ ROOT = Path(__file__).resolve().parent
 LEGACY = 'legacy'
 STRUCTURED = 'structured-v1'
 ATTENTIVE = 'structured-v2'
+TRANSFORMER = 'structured-v3'
+TACTICAL = 'structured-v4'
+STS1_V5 = 'structured-v5'
+STS1_SHARED = 'sts1-shared-v1'
+# These encoders can also train in the single-character, unlabeled legacy loop.
 ENCODERS = (LEGACY, STRUCTURED, ATTENTIVE)
 MODULE_DIR = ROOT / 'runtime/sts_lightspeed/build'
 CHECKPOINT = 'checkpoints/policy_headless.pt'
@@ -164,7 +169,7 @@ def training_environment(native, config, num_envs, seed_base, history, *, multis
 
 
 def rollout(env, trainer, horizon, global_offset, stop_requested, reward=None, episode_limit=None,
-            search_teacher=None, *, pin_observations=False):
+            search_teacher=None, *, pin_observations=False, record_outcomes=False):
     import numpy as np
     import torch
 
@@ -180,14 +185,20 @@ def rollout(env, trainer, horizon, global_offset, stop_requested, reward=None, e
     masks = np.empty((*shape, trainer.n_actions), dtype=bool)
     rewards = np.empty(shape, dtype=np.float32)
     ends = np.empty(shape, dtype=bool)
+    in_combat = np.empty(shape, dtype=bool)
     values = np.empty(shape, dtype=np.float32)
     log_probs = np.empty(shape, dtype=np.float32)
     actions = np.empty(shape, dtype=np.int32)
     episodes = []
+    if record_outcomes:
+        # Settlement belongs to the pre-reset game. Keep true endings separate
+        # from PPO cuts, which also set dones at the end of a rollout.
+        settlement = np.empty((*shape, 5), dtype=np.float32)
 
     with torch.inference_mode():
         for step in range(horizon):
             before = env.obs[:, global_offset:global_offset + 22].copy()
+            in_combat[step] = before[:, 7] == 1
             trainer.encode(env.obs, out=observations[step])
             masks[step] = env.mask
             if not masks[step].any(axis=1).all():
@@ -212,6 +223,12 @@ def rollout(env, trainer, horizon, global_offset, stop_requested, reward=None, e
             after = env.obs[:, global_offset:global_offset + 9].copy()
             after[ended] = env.final_obs[ended, global_offset:global_offset + 9]
             escaped = smoke_bomb_uses(env.native, before, actions[step]) & (after[:, 7] == 0)
+            if record_outcomes:
+                settlement[step, :, 0] = after[:, 0] / np.maximum(after[:, 1], 1)
+                settlement[step, :, 1] = after[:, 7]
+                settlement[step, :, 2] = escaped
+                settlement[step, :, 3] = terminated
+                settlement[step, :, 4] = truncated
             rewards[step] = reward(before[:, :9], after, terminated, env.won, escaped=escaped)
             ends[step] = ended
             if ended.any():
@@ -233,9 +250,12 @@ def rollout(env, trainer, horizon, global_offset, stop_requested, reward=None, e
                 break
 
     buffer = GameBuffer()
+    if record_outcomes:
+        buffer.settlement = np.concatenate(settlement[:step + 1].swapaxes(0, 1), axis=0)
     for name, data in (
         ('observations', observations), ('actions', actions), ('rewards', rewards),
         ('dones', ends), ('action_masks', masks), ('log_probs', log_probs), ('values', values),
+        ('in_combat', in_combat),
     ):
         # Flatten directly into pinned memory for CUDA, avoiding an extra
         # host copy. Keep each slot's trajectory contiguous, even on early stop.
@@ -246,7 +266,8 @@ def rollout(env, trainer, horizon, global_offset, stop_requested, reward=None, e
     return buffer, episodes
 
 
-def make_trainer(native, checkpoint, *, encoder=None, device='cpu', character=None, resume_training=False):
+def make_trainer(native, checkpoint, *, encoder=None, device='cpu', character=None, resume_training=False,
+                 sts1_fixes=None):
     import torch
     from spirerl.policy import HeadlessTrainer
 
@@ -256,15 +277,19 @@ def make_trainer(native, checkpoint, *, encoder=None, device='cpu', character=No
     if device == 'cuda' and not torch.cuda.is_available():
         raise RuntimeError(f'CUDA is unavailable in this PyTorch build ({torch.__version__})')
     return HeadlessTrainer(native, Path(checkpoint), encoder=encoder, device=device, character=character,
-                           resume_training=resume_training)
+                           resume_training=resume_training, sts1_fixes=sts1_fixes)
 
 
-def update_ppo(trainer, batch):
+def update_ppo(trainer, batch, *, strategic_lambda=None, kl_lr_target=None):
     import numpy as np
     from spirerl.ppo import update_rollout, validate_rollout
 
-    if trainer.device.type == 'cuda' and trainer.bc_obs_t is None:
-        stats = update_rollout(trainer, batch)
+    custom = (strategic_lambda is not None or kl_lr_target is not None
+              or getattr(trainer, 'encoder', None) in (TRANSFORMER, TACTICAL, STS1_V5, STS1_SHARED))
+    if custom and trainer.bc_obs_t is not None:
+        raise ValueError('Strategic GAE and KL damping require the plain PPO learner')
+    if custom or (trainer.device.type == 'cuda' and trainer.bc_obs_t is None):
+        stats = update_rollout(trainer, batch, strategic_lambda=strategic_lambda, kl_lr_target=kl_lr_target)
     else:
         validate_rollout(batch)
         stats = trainer.update(batch)
@@ -272,7 +297,7 @@ def update_ppo(trainer, batch):
         'pg_loss', 'vf_loss', 'approx_kl', 'entropy', 'mean_advantage', 'std_advantage',
     )):
         raise RuntimeError(f'Invalid PPO update: {stats}')
-    return {**stats, 'reward_mean': float(batch.rewards.mean()), 'reward_std': float(batch.rewards.std())}
+    return {**stats, 'reward_mean': float(np.mean(batch.rewards)), 'reward_std': float(np.std(batch.rewards))}
 
 
 def check_policy(native, trainer, observations):

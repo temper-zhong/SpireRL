@@ -50,7 +50,7 @@ class TraversalPolicy:
     """Evaluates a few alternatives with a copied simulator state and a greedy rollout policy."""
 
     def __init__(self, native, predict_logits, *, candidates=4, rollout_steps=48, discard_limit=None,
-                 predict_values=None, reward=None, gamma=0.995, value_weight=0.0):
+                 predict_values=None, reward=None, gamma=0.995, value_weight=0.0, batch_leaves=False):
         if candidates < 2 or rollout_steps < 1:
             raise ValueError('Lookahead needs at least two candidates and one step')
         self.native = native
@@ -64,6 +64,7 @@ class TraversalPolicy:
         self.reward = reward
         self.gamma = gamma
         self.value_weight = value_weight
+        self.batch_leaves = batch_leaves
         self.stats = Counter(dict.fromkeys(('combat_decisions', 'simple_decisions', 'searched_decisions',
                                             'changed_decisions', 'branches', 'simulated_steps', 'critic_leaves'), 0))
         self.global_offset = native.OBS_LAYOUT['global'][0]
@@ -231,12 +232,13 @@ class TraversalPolicy:
             legal = np.concatenate([g.mask for _, g in active]).astype(bool)
             moves = np.where(legal, self.predict_logits(observations), -np.inf).argmax(axis=1)
             self._advance_many(active, moves)
+        # A V4 search has at most 4 roots x 3 branches. They all fit in
+        # the same fixed 16-slot inference graph. Normalize per root below.
+        returns = self._returns(branches) if self.batch_leaves and self.value_weight else None
         start = 0
         for position, _, actions, enemy_hp in roots:
             end = start + len(actions)
-            # Keep the original critic batch shape. Even a few ULPs of drift
-            # can reverse a near-tie when normalizing returns within a root.
-            scores = self._scores(branches[start:end], enemy_hp)
+            scores = self._scores(branches[start:end], enemy_hp, None if returns is None else returns[start:end])
             best = actions[max(range(len(scores)), key=scores.__getitem__)]
             self.stats['changed_decisions'] += best != decisions[position]
             decisions[position] = best
@@ -254,11 +256,12 @@ class TraversalPolicy:
             self.stats['critic_leaves'] += len(live)
         return returns
 
-    def _scores(self, branches, enemy_hp):
+    def _scores(self, branches, enemy_hp, returns=None):
         scores = [self._score(branch, enemy_hp) for branch in branches]
         if not self.value_weight:
             return scores
-        returns = self._returns(branches)
+        if returns is None:
+            returns = self._returns(branches)
         # Blend normalized scores within each outcome. A high value cannot outrank a known loss or victory.
         for outcome in {score[0] for score in scores}:
             indices = [i for i, score in enumerate(scores) if score[0] == outcome]

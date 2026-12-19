@@ -31,11 +31,13 @@ import torch
 
 
 @torch.inference_mode()
-def evaluate(native, config, trainer, seeds, *, multiselect_guard=False, select_action=None, on_decisions=None):
+def evaluate(native, config, trainer, seeds, *, multiselect_guard=False, select_action=None, on_decisions=None,
+             on_episode=None):
     if not len(seeds):
         return []
     native_env = native.VecEnv(len(seeds), config['ascension'], threads=1, max_steps=MAX_EPISODE_STEPS,
-                               final_act=config['act4_heart'], record=False, characters=config['character'])
+                               final_act=config['act4_heart'], record=on_episode is not None,
+                               characters=config['character'])
     native_env.reset(seeds)
     env = native_env
     if multiselect_guard:
@@ -69,6 +71,19 @@ def evaluate(native, config, trainer, seeds, *, multiselect_guard=False, select_
         if rejected != skipped:
             raise RuntimeError(f'Expected {skipped} inactive evaluation slots, got {rejected} rejected actions')
         finished = remaining & (env.terminated.astype(bool) | env.truncated.astype(bool))
+        if on_episode is not None and finished.any():
+            episodes = native_env.pop_episodes()
+            if sorted(e['slot'] for e in episodes) != np.flatnonzero(finished).tolist():
+                raise RuntimeError('Evaluation episode slots disagree with VecEnv endings')
+            for episode in episodes:
+                slot = episode['slot']
+                final = env.final_obs[slot, offset:offset+9]
+                if (episode['seed'] != seeds[slot] or episode['steps'] != step
+                        or episode['floor'] != final[3] or episode['act'] != final[4]
+                        or bool(episode['won']) != bool(env.won[slot])
+                        or bool(episode['truncated']) != bool(env.truncated[slot])):
+                    raise RuntimeError('Evaluation episode does not match pre-reset state')
+                on_episode(episode)
         for slot in np.flatnonzero(finished):
             final_state = env.final_obs[slot, offset:offset + 9]
             results[slot] = {

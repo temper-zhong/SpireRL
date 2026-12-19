@@ -6,6 +6,16 @@
 
 鼓励角色在战斗中保留生命值，能让它在整局游戏中走得更远吗？训练时让策略学习搜索选出的动作，能否在评估时省去搜索开销？SpireRL 用**带合法动作掩码的 PPO** 研究这两个问题，覆盖《杀戮尖塔》一代的四个角色。实验设定为进阶 0，以击败第三幕首领为目标。
 
+## V6 · 观者出牌排序
+
+[下载 V6 模型包](https://github.com/temper-zhong/SpireRL/releases/tag/v6-watcher-20261218) · [加载与复测](docs/watcher-order.zh-CN.md#使用与复算)
+
+V6 冻结观者的基础策略，由独立网络对可出的牌和目标排序。模型包包含两份配套权重、种子清单和评测摘要。四角色共用模型的训练方法见[共享预训练](docs/shared-pretraining.zh-CN.md)。
+
+[SpireNet 一代适配实验](docs/spirenet-sts1.zh-CN.md)直接调用开源轨迹存储和 PPO 学习器。后续单独训练[观者出牌顺序](docs/watcher-order.zh-CN.md)，在 512 个独立开局上，进入第二幕由 147 局增至 232 局，进入第三幕由 1 局增至 13 局，仍未通关。
+
+观者和故障机器人的独立训练记录见 [V5 训练与评估](docs/structured-v5.zh-CN.md)和 [V4 训练与评估](docs/structured-v4.zh-CN.md)。运行 `python dashboard/server.py --open` 可在本地看板切换实验版本。
+
 ## 实验发现
 
 ![四个角色在 19 个固定种子评估节点上的平均结束楼层。各组最终楼层均高于首个节点，训练期间存在明显波动。](docs/experiments/learning.svg)

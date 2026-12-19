@@ -167,6 +167,8 @@ class HeadlessPolicyTests(unittest.TestCase):
                 observation = environment.obs.copy()
                 batch, _ = rollout(environment, trainer, 32, self.native.OBS_LAYOUT['global'][0], lambda: False)
             np.testing.assert_array_equal(batch.observations[0], observation[0])
+            combat = batch.observations[:, self.native.OBS_LAYOUT['global'][0] + 7] == 1
+            np.testing.assert_array_equal(batch.in_combat, combat)
             stats = update_ppo(trainer, batch)
             self.assertEqual(stats['invalid_action_count'], 0)
             self.assertFalse(torch.equal(before, cards))

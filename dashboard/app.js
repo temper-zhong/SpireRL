@@ -19,7 +19,7 @@ const armColors = {
   WATCHER_A: colors[4],
   WATCHER_B: colors[5],
 };
-const pages = { overview: '训练总览', search: '新模型训练', evaluation: '固定种子评估', diagnostics: 'PPO 诊断' };
+const pages = { overview: '训练总览', v6: 'V6 训练', v5: 'V5 训练', v4: 'V4 训练', search: 'V2 / V3 训练', evaluation: '固定种子评估', diagnostics: 'PPO 诊断' };
 const groupName = { main: '角色主训练', lr: '学习率实验' };
 const phaseName = {
   training: '训练中',
@@ -32,6 +32,11 @@ const phaseName = {
   failed: '失败',
   stopped: '已停止',
   evaluating: '评估中',
+  queued: '等待轮训',
+  recovering: '恢复中',
+  quarantined: '恢复失败，已停用',
+  waiting_for_memory: '等待显存',
+  waiting_for_release: '等待资源释放',
 };
 const metrics = {
   mean_floor: ['平均结束楼层', '层', 2],
@@ -64,6 +69,7 @@ const metrics = {
   invalid_action_count: ['无效动作数', '次', 0],
 };
 const icons = {
+  eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3.4"/>',
   grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   target: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1"/>',
   pulse: '<path d="M2 12h5l3-8 4 16 3-8h5"/>',
@@ -133,11 +139,18 @@ const state = {
   metric: 'mean_floor',
   evalMetric: 'mean_floor',
   searchMetric: 'mean_floor',
+  v4Metric: 'mean_floor',
+  v4Mode: 'training',
+  v6Id: '',
   family: 'lr',
   diagMetric: 'approx_kl',
   auto: true,
 };
 let data = null,
+  v6Data = null,
+  v6Busy = false,
+  rotationRuns = {v4:null, v5:null},
+  rotationBusy = false,
   searchRun = null,
   searchControlBusy = false,
   diagnostic = null,
@@ -783,13 +796,43 @@ function showArm(id) {
   if (a.error) body += `<div class="notice">${esc(a.error)}</div>`;
   showDialog(a.name, body);
 }
+function transformerTraining(v3) {
+  if (!v3?.lanes.length) return '';
+  const active = v3.lanes.filter((a) => a.phase === 'training' && valid(a.steps_s));
+  const total = active.reduce((sum, a) => sum + a.steps_s, 0);
+  const speed = active.length ? `${num(total)} 步/秒` : null;
+  const summary = table('V3 · 观者与故障机器人',
+    `每路目标 ${num(v3.target)} 局，含最初各 ${num(v3.shared_games)} 局共享训练。按已结束的对局统计，含搜索辅助。页面上的 V2 按钮只控制旧实验。`,
+    ['角色', '状态', '已完成', '目标进度', '已保存', '平均楼层', '到达第二幕', '通关', '截断', '蒸馏样本', '辅助损失', '步/秒'],
+    v3.lanes.map((a) => {
+      const c = a.counts || {}, g = c.games || 0;
+      const pct = Math.min(100, 100 * g / v3.target);
+      return `<tr><td>${esc(a.name)}</td><td title="${esc(a.error || '')}">${badge(a.phase)}</td>${cnum(num(g))}
+        <td><span class="progress-cell"><span class="track"><span style="width:${pct}%"></span></span>${num(pct, 2)}%</span></td>
+        ${[num(a.saved), g ? num(c.floors / g, 2) : '—', percent(c.act2, g), num(c.wins), num(c.truncated),
+           num(c.distill_examples), num(a.diagnostics?.aux_loss, 4), a.phase === 'training' ? num(a.steps_s) : '—'].map(cnum).join('')}</tr>`;
+    }).join(''), speed);
+  if (!v3.lanes.some((a) => a.learner)) return summary;
+  const performance = table('V3 采样与更新',
+    '最近一批耗时，单位为毫秒。采样含搜索，采样与学习的时间有重叠。策略落后表示采样时的模型比学习器少更新了几次。',
+    ['角色', '精度', '小批量 × 轮数', '策略落后', '采样', '其中搜索', '等待采样', 'PPO', '辅助回填', '蒸馏', 'CUDA Graph 更新占比'],
+    v3.lanes.map((a) => {
+      const m = a.timings_ms || {}, d = a.diagnostics || {}, l = a.learner;
+      const cells = [l ? (l.bf16 ? 'BF16' : 'FP32') : '—', l ? `${num(l.batch_size)} × ${num(l.epochs)}` : '—',
+        num(d.policy_lag), ...['rollout', 'search', 'wait', 'ppo', 'delayed', 'distill'].map((k) => num(m[k])),
+        percent(d.graph_batches, d.optimizer_steps, 0)];
+      return `<tr><td>${esc(a.name)}</td>${cells.map(cnum).join('')}</tr>`;
+    }).join(''));
+  return `<div class="search-tables">${summary}${performance}</div>`;
+}
 function searchTraining(run) {
   const { settings: cfg, arms } = run;
-  if (!arms.length) return empty('等待六路训练创建报告。');
+  const v3 = transformerTraining(run.v3);
+  if (!arms.length) return v3 || empty('等待训练创建报告。');
   const total = (group, key) => arms.reduce((n, a) => n + (a[group]?.[key] ?? 0), 0);
   const games = total('counts', 'games'), goal = cfg.target * arms.length;
   const kpis =
-    kpi('累计训练局数', 'layers', 'mint', num(games), '局', `目标 ${num(goal)} 局 · 已完成 ${percent(games, goal)}`) +
+    kpi('V2 累计训练局数', 'layers', 'mint', num(games), '局', `目标 ${num(goal)} 局 · 已完成 ${percent(games, goal)}`) +
     kpi('前瞻搜索', 'steps', 'blue', num(total('search', 'searched_decisions')), '次',
         `每次最多 ${cfg.candidates} 个候选动作 · 向前模拟 ${cfg.lookahead_steps} 步`) +
     kpi('价值头评分', 'target', 'gold', num(total('search', 'critic_leaves')), '次',
@@ -806,12 +849,12 @@ function searchTraining(run) {
         y: key === 'mean_floor' ? r.floors / r.games : metric(r, key) })),
     };
   });
-  const trend = chartPanel('新模型训练表现',
+  const trend = chartPanel('V2 训练表现',
     `每约 ${num(cfg.report_games)} 局汇总一次。末点随当前这批已结束的对局更新。`,
     select('searchMetric', '训练曲线指标', ['mean_floor', 'act2', 'act3', 'truncated', 'win_rate'].map((k) => [k, metrics[k][0]]), key),
     { family: 'search', key, series, ...gameAxis }, true);
   const name = (a) => `<td><span class="branch"><i class="dot" style="background:${color(a.id)}"></i>${esc(a.name)}</span></td>`;
-  const training = table('六路训练进度', `每路从新权重训练 ${num(cfg.target)} 局。局数包括正常结束和截断的对局。`,
+  const training = table('V2 六路训练进度', `每路从新权重训练 ${num(cfg.target)} 局。局数包括正常结束和截断的对局。`,
     ['角色 / 分支', '状态', '累计训练局数', '目标进度', '平均楼层', '第二幕到达率', '通关', '截断', 'PPO 更新', '更新设备', '本次启动均速（步/秒）'],
     arms.map((a) => {
       const c = a.counts || {}, g = c.games || 0;
@@ -868,14 +911,278 @@ function searchTraining(run) {
       return `<tr>${name(a)}${e ? [num(e.attempted), num(e.games), num(e.mean_floor, 2), percent(e.act2_reached, e.games),
         percent(e.act3, e.games), num(e.wins), num(e.truncated)].map(cnum).join('') : '<td colspan="7" class="mini">等待首次评估</td>'}</tr>`;
     }).join(''));
-  return `<div class="kpis">${kpis}</div>${trend}<div class="search-tables">${training}${timings}${teacher}${breakdown}${details}
+  return `${v3}<div class="kpis">${kpis}</div>${trend}<div class="search-tables">${training}${timings}${teacher}${breakdown}${details}
     <p class="seed-note">¹ 开局类型按已结束的对局统计。原始终局记录包含历史回滚的对局，累计训练局数已排除这些记录。开局种子也包含未完成的对局。</p>${fixed}</div>`;
 }
+function renderRotation(run, version) {
+  const v5 = version === 'v5';
+  const rotation = run.rotation || {};
+  const current = run.lanes.find(a => a.active && a.learner?.turn_end);
+  const lanes = run.lanes.map(a => !run.rotation && current && !a.active && a.phase === 'starting' ?
+    { ...a, phase:'queued' } : a);
+  const key = state.v4Metric, evalMode = state.v4Mode === 'evaluation';
+  const owner = current || lanes.find(a => a.character === rotation.role);
+  const verifyAt = owner?.learner?.verify_at;
+  const probe = rotation.probe_required || 100;
+  const testing = run.running && (rotation.phase === 'validating' ||
+    (!run.rotation && verifyAt && owner.updates < verifyAt));
+  const verifiedCount = rotation.consecutive ?? (probe + owner?.updates - verifyAt);
+  const turnEnd = rotation.turn_end ?? owner?.learner?.turn_end;
+  const stateText = run.stop_requested ? (run.running ? '正在保存进度' : '轮训已暂停') :
+    !run.running ? (lanes.every(a => a.phase === 'complete') ? '训练已完成' : '未运行') :
+    testing ? '单路稳定性验证' : '单角色轮训';
+  const heading = testing ? `${num(verifiedCount)} / ${num(probe)} 次连续更新` :
+    `每轮 ${num(rotation.turn_games || 2000)} 局`;
+  const rotationInfo = `<section class="panel v4-rotation" aria-label="当前轮训">
+    <div><strong>${esc(stateText)}</strong><span>${heading}</span></div>
+    ${run.running && owner ? `<div><strong>${esc(owner.name)}</strong><span>本轮目标累计 ${num(turnEnd)} 局</span></div>` : ''}
+    ${run.running && valid(rotation.free_mib) ? `<div><strong>剩余显存 ${num(rotation.free_mib/1024,2)} GiB</strong>
+    <span>本轮采样最低 ${num(rotation.min_free_mib/1024,2)} GiB</span></div>` : ''}
+    <div><strong>超时保护</strong><span>5 分钟告警 · 10 分钟恢复</span></div>
+  </section>`;
+  const tone = (a) => a.character === 'WATCHER' ? '#80649c' : '#357790';
+  const name = (a) => `<span class="branch"><i class="dot" style="background:${tone(a)}"></i>${esc(a.name)}</span>`;
+  const stats = (values) => values.map(([label, value]) =>
+    `<div><dt>${label}</dt><dd>${value}</dd></div>`).join('');
+  const alerts = lanes.map(a => {
+    if (a.phase === 'stale') return a.name + ' 已连续 5 分钟没有新更新，达到 10 分钟将尝试恢复。';
+    if (a.phase === 'recovering') return a.name + ' 正在从最近保存的检查点恢复。';
+    if (a.phase === 'quarantined') return a.name + ' 连续 3 次恢复失败，已停用。诊断记录在 reports/search_training_' + version + '/diagnostics/。';
+    if (a.phase === 'waiting_for_memory') return '可用显存低于 1.5 GiB，启动已延后。';
+    return a.error && a.name + ' · ' + a.error;
+  });
+  if (current && rotation.free_mib < rotation.reserve_mib)
+    alerts.push('可用显存低于 1.5 GiB，请关注后续更新是否正常。');
+  const errors = [run.error, ...alerts]
+    .filter(Boolean).map(x => `<div class="notice">${esc(x)}</div>`).join('');
+  const cards = lanes.map(a => {
+    const c = a.counts || {}, n = c.games || 0, progress = Math.min(100, 100 * n / run.target);
+    const active = a.phase === 'training', rate = a.games_s;
+    const remain = (a.learner?.turn_end ?? run.target) - n;
+    const minutes = active && n >= 100 && rate > 0 ? Math.max(0, remain) / rate / 60 : null;
+    const eta = valid(minutes) ? `本轮约余 ${num(minutes, 1)} 分钟` : '';
+    const focus = a.character === 'DEFECT' ? '第二幕' : '第一幕首领';
+    const practiceNote = v5 ? `<div class="v5-practice">
+      <span>${focus}专项 · 练习 ${num(c.practice_focused ?? 0)} 场</span>
+      <span>${active && rate > 0 ? num(rate*60,1)+' 局/分钟' : '累计示范 '+num(c.practice_examples ?? 0)+' 条'}</span>
+    </div>` : '';
+    return `<article class="panel v4-role" style="--tone:${tone(a)}">
+      <div class="v4-top"><h2>${name(a)}</h2>${badge(a.phase)}
+      <small>${active ? num(a.steps_s) + ' 步/秒' : a.phase === 'evaluating' ? '固定种子评估' : ''}</small></div>
+      <div class="v4-meter"><strong>${num(n)}</strong><span>/ ${num(run.target)} 局</span>
+        <b>${num(progress, 2)}%</b></div>
+      <progress value="${progress}" max="100" aria-label="${esc(a.name)}训练进度"></progress>
+      <div class="v4-saved"><span>已保存 ${num(a.saved)} 局</span><span>${eta}</span></div>
+      <dl>${stats([['平均楼层', n ? num(c.floors/n, 2) : '—'], ['第二幕', percent(c.act2,n)],
+                    ['第三幕', percent(c.act3,n)], ['通关', num(c.wins ?? 0) + ' 局']])}</dl>${practiceNote}
+    </article>`;
+  }).join('');
+  const series = lanes.map(a => {
+    const points = evalMode ? (a.evaluations || []).map(r => ({ ...r, act2:r.act2_reached, act3:r.act3_reached })) : [...(a.history || [])];
+    if (!evalMode && a.window?.games) points.push({ ...a.window, attempted:a.counts.games });
+    return { id:a.character, name:a.name, color:tone(a), points:points.map((r, i) => ({
+      stage:r.attempted, x:r.attempted, pinKey:i, sample:r.games,
+      y:key === 'mean_floor' && !evalMode ? r.floors/r.games : metric(r,key),
+    })) };
+  });
+  const chart = chartPanel(evalMode ? '独立评估趋势' : '训练趋势',
+    evalMode ? '关闭搜索，使用固定种子和最高分合法动作。第 0 局为含初始策略偏好的未训练模型。' :
+    `包含搜索辅助，每约 ${num(run.window_games)} 局汇总一次。最后一点随当前批次更新。`,
+    select('v4Mode', '数据来源', [['training','训练对局'],['evaluation','固定种子']], state.v4Mode) +
+    select('v4Metric', version.toUpperCase() + ' 趋势指标', ['mean_floor','act2','act3','win_rate','truncated'].map(k => [k,metrics[k][0]]),key),
+    { family:version + '-' + state.v4Mode, key, series, ...gameAxis }, true);
+  const rows = build => lanes.map(a =>
+    `<tr><td>${name(a)}</td>${build(a, a.counts || {}).map(cnum).join('')}</tr>`).join('');
+  const evaluation = table('固定种子评估',
+    `每路先记录零局起点，训练约 64 局后复测，此后每约 ${num(run.eval_interval)} 局复测。评估不计入训练。`,
+    ['角色','训练局数','评估局数','起点楼层','最新楼层','较起点','进入第二幕','进入第三幕','通关','截断'],
+    rows(a => {
+      const first = a.evaluations?.[0], r = a.evaluations?.at(-1);
+      const delta = r?.mean_floor - first?.mean_floor;
+      return [num(r?.attempted),num(r?.games),num(first?.mean_floor,2),num(r?.mean_floor,2),
+        r?.attempted ? (delta > 0 ? '+' : '') + num(delta,2) : '—',percent(r?.act2_reached,r?.games),
+        percent(r?.act3_reached,r?.games),num(r?.wins),num(r?.truncated)];
+    }));
+  const behavior = table('决策行为',
+    '训练累计次数。提前结束的两列可以重叠，分别统计还能打出基础打击、仍受伤且能出基础防御的回合。',
+    ['角色','结束回合','可打击时结束','可防御时结束','用药','丢药','拿牌','跳过','预见操作','取消预见'],
+    rows((a,c) => ['end','end_strike','end_defend','use','discard','take','skip','scry','unpick'].map(k => num(c[k]))));
+  const coach = table('搜索与战外示范',
+    '搜索覆盖率按实际进入前瞻搜索的决策占比计算。战外示范只参与学习，不替换实战动作。',
+    ['角色','总决策','战斗搜索','搜索覆盖率','改变首选动作','战外示范','奖励','路线','商店','营火','卡牌处理'],
+    rows((a,c) => [num(c.decisions),num(c.search_examples),percent(c.search_examples,c.decisions),
+      num(c.search_changes),num(c.strategy_examples),...['rewards','map','shop','rest','card_select'].map(k => num(c['guide_'+k] ?? 0))]));
+  const updates = table('学习器与辅助目标',
+    '前进目标统计已知结果的决策数。第二幕、第三幕和通关目标按真实成功局数逐步增加权重。',
+    ['角色','PPO 批次','批量 × 轮数','上批更新','上批 KL 峰值','辅助损失','前进 1 层','前进 3 层','前进 6 层','二幕 / 三幕 / 通关权重'],
+    rows(a => [num(a.updates),a.learner ? `${num(a.learner.batch_size)} × ${num(a.learner.epochs)}` : '—',
+      num(a.diagnostics?.optimizer_steps),num(a.diagnostics?.peak_choice_kl,4),num(a.diagnostics?.aux_loss,4),
+      ...[1,3,6].map(i => num(a.targets?.['advance_'+i])),[1,2,0].map(i => num(a.aux_weights?.[i],3)).join(' / ')]));
+  const practice = v5 ? table('失败房间练习',
+    '从本角色的训练败局恢复战斗，比较其他出牌。练习和固定评估均不计入每个角色的 50,000 局标准开局。',
+    ['角色','优先练习','练习场次','命中优先房间','示范动作','改变首选','重放步数','搜索步数'],
+    rows((a,c) => [a.character === 'DEFECT' ? '第二幕' : '第一幕首领',
+      ...['fights','focused','examples','changes','replay_steps','search_steps'].map(k => num(c['practice_'+k] ?? 0))])) : '';
+  const local = v5 ? table('一代专项学习',
+    '显示已有结算依据的训练样本数。尚未得到结果的决策会等到后续批次再学习。',
+    ['角色','专项特征','本回合保血','本回合取胜','下一战取胜','到达本幕首领'],
+    rows(a => [a.character === 'DEFECT' ? '集中与充能球' : '姿态与退怒',
+      ...['turn_safe','finish_turn','next_fight','reach_boss'].map(k => num(a.targets?.[k] ?? 0))])) : '';
+  return `${errors}${rotationInfo}<div class="v4-roles">${cards}</div>${chart}<div class="search-tables">${evaluation}${practice}${local}${behavior}${coach}${updates}</div>`;
+}
+
+function selectedV6() {
+  return v6Data?.runs.find(r => r.id === state.v6Id) || v6Data?.runs[0];
+}
+
+function confirmV6() {
+  const active = v6Data.running;
+  const label = active ? '停止本次训练' : '新建 V6 训练';
+  const note = active
+    ? `将在当前批次结束后停止 ${esc(active)}，保留已有文件。本次任务无法断点续训。`
+    : '使用 GPU，从冻结的观者基础模型采集 512 个新开局，训练出牌排序网络 24 轮，再用固定的 512 个开局评测。结果写入独立目录，已有模型和报告全部保留。';
+  showDialog(label, `<p class="detail-note">${note}</p><div class="v6-actions">
+    <button id="v6-cancel" class="search-control">取消</button>
+    <button id="v6-confirm" class="search-control">${active ? '确认停止' : '开始训练'}</button></div>`);
+  $('#v6-cancel').onclick = () => $('#detail').close();
+  $('#v6-confirm').onclick = async () => {
+    $('#detail').close();
+    if (v6Busy || active !== v6Data.running || state.page !== 'v6') return;
+    v6Busy = true;
+    render();
+    try {
+      const r = await fetch('/api/v6-training', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({action: active ? 'stop' : 'start'})});
+      if (!r.ok) throw Error((await r.json()).error || r.status);
+      state.v6Id = '';
+      await refresh();
+      setTimeout(() => { if (state.page === 'v6') refresh(); }, 3000);
+    } catch (e) {
+      errorText = 'V6 控制失败，' + e.message;
+    } finally {
+      v6Busy = false;
+      render();
+    }
+  };
+}
+
+function v6Comparison({parent, student, changes}) {
+  const line = (model, key, label) => {
+    const count = model[key], rate = percent(count, model.games, 1);
+    return `<div class="v6-line" aria-label="${label} ${rate}">
+      <div><span style="width:${percent(count, model.games)}"></span></div>
+      <b>${rate}</b><small>${num(count)} 局</small></div>`;
+  };
+  const bars = [['第一幕首领', 'act1_boss'], ['进入第二幕', 'act2_reached'], ['进入第三幕', 'act3_reached']]
+    .map(([name, key]) => `<div class="v6-pair"><strong>${name}</strong>
+      ${line(parent, key, '基础模型')}${line(student, key, 'V6')}</div>`).join('');
+  const {n, higher, lower, bootstrap95} = changes;
+  return `<section class="panel v6-comparison">
+    <div class="panel-head"><div><h2 class="panel-title">${icon('chart')}同种子对照</h2>
+    <p class="panel-sub">每组 ${num(n)} 局，按全部评测开局计算到达率</p></div>
+    <div class="v6-key"><span>基础模型</span><span>V6 观者</span></div></div>
+    ${bars}
+    <div class="v6-foot">结束楼层更高 ${num(higher)} 局 · 持平 ${num(n - higher - lower)} 局 · 更低 ${num(lower)} 局
+    ${bootstrap95 ? `<br>平均楼层差的 95% 置信区间为 ${num(bootstrap95[0], 2)} 至 ${num(bootstrap95[1], 2)} 层` : ''}</div>
+    </section>`;
+}
+
+function v6Fit(run) {
+  const {fit, training, epochs, weights_ok} = run;
+  const error = val => percent(val?.error, 1, 2);
+  return `<section class="panel v6-fit">
+    <div class="panel-head"><h2 class="panel-title">${icon('eye')}观者 · 出牌排序</h2>
+      ${weights_ok ? '<span>权重已核验</span>' : ''}</div>
+    <p class="panel-sub">训练数据来自 ${num(training)} 局，按开局拆分训练集与验证集</p>
+    <div class="v6-epoch">${fit ? `第 <b>${num(fit.epoch + 1)}</b> / ${num(epochs)} 轮入选` : `共 ${num(epochs)} 轮`}</div>
+    ${fit ? `<dl>
+      <div><dt>训练局面</dt><dd>${num(fit.training)}</dd></div>
+      <div><dt>验证局面</dt><dd>${num(fit.validation)}</dd></div>
+      <div><dt>平均分差</dt><dd>${num(fit.baseline?.gap, 2)} → ${num(fit.best?.gap, 2)}</dd></div>
+      <div><dt>分差超过 3 分</dt><dd>${error(fit.baseline)} → ${error(fit.best)}</dd></div>
+    </dl><p class="panel-sub">验证集上与搜索给出的最高分相比，分差越小越好。</p>` : '<p class="panel-sub">暂无出牌验证数据。</p>'}
+    </section>`;
+}
+
+function v6Bosses({parent, student}) {
+  const names = {Hexaghost:'六火亡魂', 'Slime Boss':'史莱姆老大', 'The Guardian':'守护者',
+    Automaton:'铜制机械人偶', Champ:'斗士', Collector:'收藏家', 'Time Eater':'时间吞噬者'};
+  const records = [...new Set([...Object.keys(parent.boss), ...Object.keys(student.boss)])].sort();
+  const score = b => b ? `${num(b.cleared)} / ${num(b.reached)}` : '—';
+  const rows = records.map(key => {
+    const a = parent.boss[key], b = student.boss[key], name = key.slice(2);
+    return `<tr><td>第 ${esc(key[0])} 幕　${esc(names[name] || name)}</td>
+      <td class="num">${score(a)}</td><td class="num">${percent(a?.cleared, a?.reached, 1)}</td>
+      <td class="num"><strong>${score(b)}</strong></td><td class="num">${percent(b?.cleared, b?.reached, 1)}</td>
+      <td class="num">${num(b?.mean_hp, 1)}</td><td class="num">${num(b?.mean_turns, 1)}</td></tr>`;
+  }).join('');
+  return table('首领战表现',
+    `已重放 ${num(parent.games + student.games)} 局、${num(parent.replayed_actions + student.replayed_actions)} 个动作。胜率按实际遭遇次数计算。`,
+    ['首领', '基础胜场 / 遭遇', '基础胜率', 'V6 胜场 / 遭遇', 'V6 胜率', 'V6 平均入场生命', 'V6 平均回合'], rows);
+}
+
+function renderV6() {
+  const run = selectedV6(), {running, runs, error, stop_requested} = v6Data;
+  const active = runs.find(r => r.id === running);
+  let html = error ? `<div class="notice">${esc(error)}</div>` : '';
+  if (active) {
+    const {phase, done, total} = active.progress;
+    const stage = {sampling:'采集训练对局', labels:'生成出牌标签', training:'训练排序网络',
+      parent:'评测基础模型', student:'评测 V6', complete:'保存报告'};
+    html += `<section class="panel v4-rotation" role="status"><div><strong>${stop_requested ? '正在停止' : stage[phase] || '正在启动 V6'}</strong>
+      <span>${esc(active.id)}</span></div>${total ? `<progress value="${Number(done)}" max="${Number(total)}"></progress>
+      <b>${num(done)} / ${num(total)} ${phase === 'training' ? '轮' : '局'}</b>` : ''}</section>`;
+  }
+  if (!run) return html + empty('还没有 V6 训练记录。新建训练后可在这里查看进度和评测。');
+  if (run.error) return html + empty(run.error);
+  if (!run.summary) {
+    if (active === run) return html + empty('完成基础模型和 V6 两组评测后，将在这里显示对照结果。');
+    return html + empty(run.progress.phase === 'stopped' ? '本次训练已停止。' : '本次记录尚无完整评测结果。');
+  }
+  const {parent, student: s, changes: c} = run.summary;
+  const delta = c.floor_delta > 0 ? '+' : '';
+  if (!run.weights_ok) html += '<div class="notice">本地权重缺失或与评测记录不符。以下展示已保存的历史结果。</div>';
+  html += `<div class="v6-heading"><h2>${run.original ? '独立评测' : '固定种子复测'} <span class="tag">${num(s.games)} 局</span></h2>
+    <span>${badge('complete')} ${running ? '' : '当前无训练任务'}</span></div>
+    <div class="kpis">
+    ${kpi('平均结束楼层','layers','purple',num(s.mean_floor,2),'层',`基础 ${num(parent.mean_floor,2)} 层 · ${delta}${num(c.floor_delta,2)} 层`)}
+    ${kpi('第二幕到达率','chart','mint',percent(s.act2_reached,s.games,1),'',`${num(s.act2_reached)} 局 · 新增 ${num(c.act2.gained)} 局，减少 ${num(c.act2.lost)} 局`)}
+    ${kpi('第三幕到达率','flag','blue',percent(s.act3_reached,s.games,1),'',`${num(s.act3_reached)} 局 · 新增 ${num(c.act3.gained)} 局，减少 ${num(c.act3.lost)} 局`)}
+    ${kpi('击败第三幕首领','trophy','gold',num(s.wins),`/ ${num(s.games)} 局`,`通关率 ${percent(s.wins,s.games,1)} · 截断 ${num(s.truncated)} 局`)}
+    </div>
+    <div class="v6-grid">${v6Comparison(run.summary)}${v6Fit(run)}</div>
+    ${run.verification ? v6Bosses(run.verification) : ''}`;
+  return html;
+}
+
 function showSources() {
   dialogArm = null;
+  if (state.page === 'v6') {
+    const run = selectedV6();
+    showDialog('V6 数据源', run ?
+      `<p class="detail-note">观者基础模型决定是否出牌、喝药或结束回合。V6 排序网络只选择要出的牌和目标。评测关闭搜索，击败第三幕首领算通关。</p>
+      <h3>观者基础权重</h3><p class="source-line">${esc(run.parent)}</p>
+      <h3>出牌排序权重</h3><p class="source-line">${esc(run.order)}</p>
+      <h3>本次记录</h3><p class="source-line">${esc(run.source)}/</p>
+      <p class="detail-note">manifest.json 保存训练与评测种子。fit.json 保存验证指标。summary.json 汇总同种子对照结果。${run.verification ? 'verification.json 记录逐局重放核验。' : ''}</p>
+      ${run.games ? `<h3>固定评测种子</h3><p class="source-line">${num(run.seed_start)} – ${num(run.seed_end)}</p>` : ''}
+      ${run.summary ? `<h3>排序权重 SHA-256</h3><p class="source-line">${esc(run.summary.sha256)}</p>` : ''}`
+      : '<p class="source-line">reports/search_training_v6/</p>');
+    return;
+  }
+  if (['v4','v5'].includes(state.page)) {
+    const root = 'reports/search_training_' + state.page + '/';
+    showDialog(state.page.toUpperCase() + ' 数据源', '<p class="detail-note">每个角色独立训练，暂停时保存权重、优化器状态和未结束的对局。评估采用固定种子，不计入训练局数。</p>' +
+      '<h3>配置与种子</h3><p class="source-line">' + root + 'manifest.json</p>' +
+      '<h3>轮训进度与异常</h3><p class="source-line">' + root + ' 下的 rotation.json、events.jsonl 和 diagnostics/</p>' +
+      '<h3>训练进度与存档</h3><p class="source-line">' + root + '角色/ 下的 progress.json、commit.json 和 sessions/</p>' +
+      '<h3>逐局评估与行为计数</h3><p class="source-line">' + root + '角色/evaluations/</p>');
+    return;
+  }
   if (state.page === 'search') {
     showDialog('新模型训练数据源', '<p class="detail-note">每个分支单独保存训练权重和逐局种子。每次续训新建一个记录目录。</p>' +
-      '<h3>逐局训练种子</h3><p class="source-line">reports/search_training_v2/分支/sessions/批次/starts/</p>' +
+      (searchRun?.v3 ? '<h3>V3 训练进度、种子与逐局结果</h3><p class="source-line">reports/search_training_v3/角色/ 下的 progress.json、commit.json 和 sessions/</p>' : '') +
+      '<h3>V2 逐局训练种子</h3><p class="source-line">reports/search_training_v2/分支/sessions/批次/starts/</p>' +
       '<h3>逐局结果与种子</h3><p class="source-line">reports/search_training_v2/分支/sessions/批次/episodes/</p>' +
       '<h3>固定评估种子与逐局结果</h3><p class="source-line">各分支目录下的 evaluation_seeds.json 和 evaluations/</p>');
     return;
@@ -923,12 +1230,35 @@ function render() {
     html = scope.length
       ? overview(scope)
       : empty(data ? '尚未找到主训练或学习率实验报告。训练生成报告后会自动显示。' : '正在读取本机训练报告…');
+  } else if (page === 'v6') {
+    subtitle = '观者 · SpireNet 基础模型 + 出牌排序网络 · A0 标准开局 · 无搜索评测';
+    html = v6Data ? renderV6() : empty('正在读取 V6 训练记录…');
+    if (v6Data) {
+      const {running, can_stop, stop_requested, runs} = v6Data;
+      const picker = runs.length > 1 ? select('v6Id', 'V6 训练记录',
+        runs.map(r => [r.id, r.original ? '首版 · 2026-12-18' : r.id]), selectedV6().id) : '';
+      const disabled = v6Busy || (running && (!can_stop || stop_requested));
+      controls = `<div class="v6-actions">${picker}<button class="search-control" id="v6-control" ${disabled ? 'disabled' : ''}>
+        ${stop_requested ? '正在停止…' : running ? '停止本次训练' : '新建 V6 训练'}</button></div>`;
+    }
+  } else if (page === 'v4' || page === 'v5') {
+    const run = rotationRuns[page], title = page.toUpperCase();
+    subtitle = page === 'v5' ? '尖塔一代 · A0 标准开局 · 角色专项训练 · 击败第三幕首领' : '结构化 Transformer · A0 标准开局 · 击败第三幕首领';
+    html = run ? renderRotation(run, page) : empty('正在读取 ' + title + ' 训练记录…');
+    if (run && !run.lanes.every(a => a.phase === 'complete')) {
+      const stopping = run.running && run.stop_requested;
+      const label = stopping ? '正在保存…' : (run.running ? '暂停 ' : run.initialized ? '继续 ' : '启动 ') + title;
+      controls = `<button class="search-control" id="${page}-control" ${stopping || rotationBusy ? 'disabled' : ''}>${label}</button>`;
+    }
   } else if (page === 'search') {
     subtitle = searchRun?.arms.length ? `${esc(searchRun.settings.encoder)} 注意力模型 · 六路独立权重 · 每路 ${esc(gameTick(searchRun.settings.target))}` : '正在读取新模型训练报告…';
+    if (searchRun?.v3) subtitle = `structured-v3 · 两路 Transformer · 每路 ${esc(gameTick(searchRun.v3.target))} · 单独统计 V2 历史实验`;
     html = searchRun ? searchTraining(searchRun) : empty('正在读取新模型训练报告…');
     if (searchRun?.arms.length && searchRun.arms.some((a) => a.phase !== 'complete')) {
       const stopping = searchRun.running && searchRun.stop_requested;
-      controls = `<button class="search-control" id="search-control" ${stopping || searchControlBusy ? 'disabled' : ''}>${stopping ? '正在保存模型…' : searchRun.running ? '暂停六路训练' : '继续六路训练'}</button>`;
+      const unfinished = searchRun.arms.filter((a) => a.phase !== 'complete').length;
+      const label = stopping ? '正在保存 V2…' : `${searchRun.running ? '暂停' : '继续'} V2（${unfinished} 路）`;
+      controls = `<button class="search-control" id="search-control" ${stopping || searchControlBusy ? 'disabled' : ''}>${label}</button>`;
     }
   } else if (page === 'evaluation') {
     subtitle = '同一分支的检查点使用固定留出种子，便于比较楼层、幕数和通关表现。';
@@ -958,19 +1288,19 @@ function render() {
   $('#subtitle').innerHTML = subtitle;
   $('#page-actions').innerHTML = controls;
   $('#content').innerHTML = html;
-  $('#content').setAttribute('aria-busy', String(page === 'search' ? !searchRun : !data));
-  const audits = (page === 'search' ? [] : groups)
+  const updated = page === 'v6' ? v6Data : ['v4','v5'].includes(page) ? rotationRuns[page] : page === 'search' ? searchRun : data;
+  $('#content').setAttribute('aria-busy', String(!updated));
+  const audits = (['search','v4','v5','v6'].includes(page) ? [] : groups)
     .filter((g) => g.audit_error)
     .map((g) => groupName[g.kind] + '核对异常：' + g.audit_error);
   $('#notice').innerHTML = [errorText, ...audits]
     .filter(Boolean)
     .map((msg) => `<div class="notice">${esc(msg)}</div>`)
     .join('');
-  const updated = page === 'search' ? searchRun : data;
   if (updated) $('#updated').textContent = '看板读取于 ' + date(updated.time);
   paintIcons();
   drawChart();
-  for (const k of ['scope', 'trend', 'metric', 'evalGroup', 'evalMetric', 'stage', 'family', 'diagMetric', 'searchMetric']) {
+  for (const k of ['scope', 'trend', 'metric', 'evalGroup', 'evalMetric', 'stage', 'family', 'diagMetric', 'searchMetric', 'v4Metric', 'v4Mode', 'v6Id']) {
     const el = document.getElementById(k);
     if (el)
       el.onchange = () => {
@@ -981,6 +1311,25 @@ function render() {
       };
   }
   document.querySelectorAll('[data-arm]').forEach((b) => (b.onclick = () => showArm(b.dataset.arm)));
+  if ($('#v6-control')) $('#v6-control').onclick = confirmV6;
+  const control = ['v4','v5'].includes(page) && $('#' + page + '-control');
+  if (control) control.onclick = async () => {
+    if (rotationBusy) return;
+    rotationBusy = true;
+    render();
+    try {
+      const r = await fetch('/api/' + page + '-training', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: rotationRuns[page].running ? 'stop' : 'start' }) });
+      if (!r.ok) throw Error((await r.json()).error || r.status);
+      await refresh();
+      setTimeout(() => { if (state.page === page) refresh(); }, 3000);
+    } catch (e) {
+      errorText = page.toUpperCase() + ' 控制失败，' + e.message;
+    } finally {
+      rotationBusy = false;
+      render();
+    }
+  };
   if ($('#search-control')) $('#search-control').onclick = async () => {
     if (searchControlBusy) return;
     searchControlBusy = true;
@@ -1044,18 +1393,34 @@ async function refresh() {
     return r.json();
   };
   try {
-    const [snap, diag, search] = await Promise.all([
-      state.page === 'search' ? Promise.resolve(null) : get('/api/snapshot'),
+    const page = state.page;
+    const [snap, diag, search, rotation, v6] = await Promise.all([
+      ['search', 'v4', 'v5', 'v6'].includes(page) ? Promise.resolve(null) : get('/api/snapshot'),
       state.page === 'diagnostics' ? get('/api/diagnostics') : Promise.resolve(null),
       state.page === 'search' ? get('/api/search-training') : Promise.resolve(null),
+      ['v4','v5'].includes(page) ? get('/api/' + page + '-training') : Promise.resolve(null),
+      page === 'v6' ? get('/api/v6-training') : null,
     ]);
     if (req !== requestId) return;
     if (snap) data = snap;
     if (diag) diagnostic = diag;
     if (search) searchRun = search;
+    if (rotation) rotationRuns[page] = rotation;
+    if (v6) v6Data = v6;
     errorText = '';
   } catch (e) {
     if (req !== requestId) return;
+    if (state.page === 'v5' && e.message === '404' && ['127.0.0.1','localhost'].includes(location.hostname)
+        && location.port !== '8769') {
+      location.replace('http://127.0.0.1:8769/#v5');
+      return;
+    }
+    if (state.page === 'v4' && e.message === '404' && location.hostname === '127.0.0.1' &&
+        location.port !== '8768') {
+      // Older local servers still read this updated JS from disk.
+      location.replace('http://127.0.0.1:8768/#v4');
+      return;
+    }
     if (state.page === 'search' && e.message === '404' && location.hostname === '127.0.0.1' && location.port === '8765') {
       location.replace('http://127.0.0.1:8766/#search');
       return;

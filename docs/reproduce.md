@@ -46,6 +46,20 @@ Extract the [LLVM-MinGW 20261117 Windows x64 UCRT archive](https://github.com/ms
 
 Expect four characters, 1,761 observation features and 146 action slots. CUDA-specific tests can skip on CPU.
 
+## Watcher V6
+
+After step 2, run the following from a fresh repository root. This example verifies the [release archive](https://github.com/temper-zhong/SpireRL/releases/tag/v6-watcher-20261218) before extraction. It evaluates the frozen Watcher policy with and without card ordering. No V5 checkpoints or external SpireNet training sources are needed for this evaluation.
+
+```powershell
+$archive = Join-Path $env:TEMP 'SpireRL-v6-watcher.zip'
+Invoke-WebRequest 'https://github.com/temper-zhong/SpireRL/releases/download/v6-watcher-20261218/SpireRL-v6-watcher.zip' -OutFile $archive
+if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne '2f2febc5ecf79f4ca12e2c5a0ed63643ba1a7f3b4376124aca1de49a98c23341') { throw 'V6 checksum mismatch' }
+Expand-Archive -LiteralPath $archive -DestinationPath .
+.\.venv\Scripts\python.exe scripts/train_watcher_order.py --device cpu --order reports/spirenet_watcher_20261218/watcher_order.pt --output reports/v6_check --eval-seed 5400000000 --eval-games 8
+```
+
+Inspect `reports/v6_check/summary.json`. The eight seeds are a smoke test. To repeat the 512-start panel, use `--eval-games 512` and a new output directory. The reference results, seed lists and weight hashes are in `reports/watcher_order_holdout_20261218/`. A rerun of these seeds is not an independent test. Training trajectories and optimizer snapshots are excluded.
+
 ## 3. Run small controlled comparisons
 
 **Encoders.** Train fresh `legacy` and `structured-v1` policies on Defect. Both receive 2,048 decisions, the same training seed schedule and the same eight evaluation seeds. This checks the pipeline. The sample is too small for a performance claim.

@@ -1,6 +1,6 @@
 # 更换奖励函数后，模型走得更远了吗？
 
-[SpireRL](../README.zh-CN.md) · [English](research.md) · [实验复现](headless.md)
+[SpireRL](../README.zh-CN.md) · [English](research.md) · [实验复现](headless.md) · [学习率与战斗外决策](strategic-ppo.zh-CN.md)
 
 在故障机器人和观者两组对照中，基线奖励都取得了更高的平均结束楼层和第二幕到达率。**这个优势没有延续到所有指标。** 故障机器人采用基线奖励时有 4 局到达第三幕，采用另一套奖励时有 6 局。这样的样本量不足以判断差异能否在重新训练后复现。
 

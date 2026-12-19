@@ -11,7 +11,8 @@ from torch import nn
 from torch.nn import functional as F
 
 from external.AscensionAI.scripts.ppo_model import PPOTrainer
-from headless import ATTENTIVE, ENCODERS, LEGACY
+from headless import ATTENTIVE, ENCODERS, LEGACY, TACTICAL, TRANSFORMER, STS1_V5, STS1_SHARED
+from spirerl.role_support import CHARACTERS
 
 
 def scale(values):
@@ -299,30 +300,80 @@ def predict_head(policy, observations, *, value=False):
 
 
 class HeadlessTrainer(PPOTrainer):
-    def __init__(self, native, checkpoint, *, encoder=None, device='cpu', character=None, resume_training=False):
+    def __init__(self, native, checkpoint, *, encoder=None, device='cpu', character=None, resume_training=False,
+                 sts1_fixes=None):
         state = torch.load(checkpoint, map_location='cpu', weights_only=True) if checkpoint.is_file() else None
         saved_encoder = state.get('observation_encoder', LEGACY) if state is not None else None
         self.encoder = encoder or saved_encoder or LEGACY
-        if self.encoder not in ENCODERS or (state is not None and self.encoder != saved_encoder):
+        saved_fixes = (state or {}).get('sts1_fixes', False)
+        if state is not None and sts1_fixes is not None and sts1_fixes != saved_fixes:
+            raise ValueError('STS1 feature settings differ from the checkpoint')
+        self.sts1_fixes = saved_fixes if sts1_fixes is None else sts1_fixes
+        if self.encoder in (STS1_V5, STS1_SHARED):
+            if sts1_fixes is False or (state is not None and not saved_fixes):
+                raise ValueError('This encoder requires the corrected STS1 contract')
+            self.sts1_fixes = True
+        if self.sts1_fixes and self.encoder not in (TACTICAL, STS1_V5, STS1_SHARED):
+            raise ValueError('STS1 adjustments require V4 or V5')
+        if self.encoder not in (*ENCODERS, TRANSFORMER, TACTICAL, STS1_V5, STS1_SHARED) or (state is not None and self.encoder != saved_encoder):
             raise ValueError(f'Checkpoint encoder {saved_encoder!r} does not match {self.encoder!r}: {checkpoint}')
         self.signature = native_signature(native) if self.encoder != LEGACY else None
-        self.character_name = character or (state or {}).get('character', 'IRONCLAD')
+        if self.encoder in (STS1_V5, STS1_SHARED):
+            from spirerl.sts1 import contract_signature
+            self.signature = contract_signature(native, self.signature)
+        default_role = 'SHARED' if self.encoder == STS1_SHARED else 'IRONCLAD'
+        self.character_name = character or (state or {}).get('character', default_role)
+        if self.encoder == STS1_SHARED:
+            if self.character_name == 'SILENT':
+                self.character_name = 'THE_SILENT'
+            if self.character_name not in (*CHARACTERS, 'SHARED'):
+                raise ValueError('Unknown character for STS1 shared policy')
         self.observation_size = native.OBS_SIZE
         if state is not None and (
-            state.get('character', 'IRONCLAD') != self.character_name
+            (state.get('character', 'IRONCLAD') != self.character_name
+             and not (self.encoder in (TRANSFORMER, STS1_SHARED) and state.get('character') == 'SHARED'))
             or state.get('observation_size') != self.observation_size
             or state.get('native_observation_signature') != self.signature
         ):
             raise ValueError(f'Checkpoint character or native observation schema does not match: {checkpoint}')
-        extractor = ObservationFeatures(native, attentive=self.encoder == ATTENTIVE) if self.encoder != LEGACY else None
-        self.zero_entity_padding = extractor is not None and (
+        transformer = self.encoder in (TRANSFORMER, TACTICAL, STS1_V5, STS1_SHARED)
+        extractor = (ObservationFeatures(native, attentive=self.encoder == ATTENTIVE)
+                     if not transformer and self.encoder != LEGACY else None)
+        self.zero_entity_padding = transformer or extractor is not None and (
             state is None or resume_training or state.get('zero_entity_padding', False)
         )
         super().__init__(extractor.out_features if extractor else native.OBS_SIZE, native.N_ACTIONS, device=device,
                          lr=1e-4, gamma=0.995, batch_size=256, clip_range=0.15,
                          net_arch=tuple((state or {}).get('net_arch', (256, 256))),
                          activation=(state or {}).get('activation', 'tanh'))
-        if self.encoder == ATTENTIVE:
+        if transformer:
+            from spirerl.transformer import EntityTransformer, PointerHead, MultiTaskValue, WIDTH, DEPTH
+            self.net_arch = (WIDTH,) * DEPTH
+            self.activation = 'gelu'
+            self.ent_coef = 0.003
+            self.batch_size = 64
+            if self.encoder in (STS1_V5, STS1_SHARED):
+                from spirerl.v5 import SpireEncoder, SpireValue
+                from spirerl.tactical import TacticalHead
+                shared = self.encoder == STS1_SHARED
+                self.shared = SpireEncoder(native, self.character_name, shared=shared).to(self.device)
+                self.policy_head = TacticalHead(native).to(self.device)
+                self.value_head = SpireValue().to(self.device)
+                self.batch_size, self.n_epochs = 128, 1 if shared else 3
+            elif self.encoder == TACTICAL:
+                from spirerl.tactical import TacticalEncoder, TacticalHead, ProgressValue
+                self.shared = TacticalEncoder(native, sts1_fixes=self.sts1_fixes).to(self.device)
+                self.policy_head = TacticalHead(native).to(self.device)
+                self.value_head = ProgressValue().to(self.device)
+                self.batch_size, self.n_epochs = 128, 3
+            else:
+                self.shared = EntityTransformer(native).to(self.device)
+                self.policy_head = PointerHead(native).to(self.device)
+                self.value_head = MultiTaskValue().to(self.device)
+            self.optimizer = torch.optim.Adam(
+                [*self.shared.parameters(), *self.policy_head.parameters(), *self.value_head.parameters()], lr=1e-4,
+            )
+        elif self.encoder == ATTENTIVE:
             width = self.policy_head.in_features
             self.shared = nn.Sequential(extractor.to(self.device), ActorCriticFeatures(self.shared))
             self.policy_head = RoutedHead(width, native.N_ACTIONS, 0).to(self.device)
@@ -338,8 +389,12 @@ class HeadlessTrainer(PPOTrainer):
             self.shared.load_state_dict(state['shared'])
             self.policy_head.load_state_dict(state['policy_head'])
             self.value_head.load_state_dict(state['value_head'])
-            self.optimizer.load_state_dict(state['optimizer'])
-            self.total_updates = state['total_updates']
+            # A specialist inherits every learned tensor but starts its own optimizer.
+            fork = (self.encoder == STS1_SHARED and state['character'] == 'SHARED'
+                    and self.character_name != 'SHARED')
+            if not fork:
+                self.optimizer.load_state_dict(state['optimizer'])
+                self.total_updates = state['total_updates']
             if extractor is not None:
                 # Older checkpoints can have nonzero weights and Adam moments at ID 0.
                 with torch.no_grad():
@@ -408,6 +463,7 @@ class HeadlessTrainer(PPOTrainer):
             'bc_coef': self.bc_coef, 'net_arch': self.net_arch, 'activation': self.activation,
             'character': self.character_name, 'observation_size': self.observation_size,
             'observation_encoder': self.encoder, 'native_observation_signature': self.signature,
+            **({'sts1_fixes': True} if self.sts1_fixes else {}),
             'zero_entity_padding': self.zero_entity_padding,
         }, temporary)
         os.replace(temporary, path)

@@ -4,13 +4,37 @@
 
 English · [简体中文](README.zh-CN.md)　|　[Experiments](docs/research.md) · [Reproduction](docs/reproduce.md) · [Changelog](CHANGELOG.md)
 
-How much does a policy learn from a reward that favors short-term combat survival? Can it learn from lookahead without paying for search at evaluation time? SpireRL studies these questions with **masked PPO** across all four characters in *Slay the Spire*, at Ascension 0 with Act III as the objective.
+SpireRL trains agents to defeat the Act III boss in *Slay the Spire* at Ascension 0. The agents use **masked PPO** to choose among legal actions. The current experiment asks whether one policy can learn all four characters and reach later acts more often on standard starts.
 
-## V6 · Watcher card ordering
+## V6 · One policy for four characters
+
+**32 of 256 standard starts reached Act III** after 80,000 games of training with varied openings, up from 14 on the same seeds after 20,000 games. At the 80,000-game checkpoint, 194 runs reached Act II and none defeated the Act III boss.
+
+The shared policy continues from checkpoint B1. Of the 460,000 planned training games, about 60% use standard starts. The other games offer five extra card rewards (15%), a smaller starting deck (15%), or a choice of three to five starter cards to upgrade (10%).
+
+![Mean final floor during training for all four characters. The opening curriculum begins after 11,413 games per character.](docs/experiments/shared-openings.svg)
+
+The dashed line marks **11,413 games per character** across the original run (10,000), experiment A (913) and B1 (500). The curve ends at the December 21, 2026 checkpoint, after another 20,000 games per character. The 20-batch average resets at the line so the two opening distributions stay separate.
+
+### Standard starts after 80,000 curriculum games
+
+Every 20,000 training games across all four characters, we evaluate the policy using an exponential moving average (EMA) of the weights. It plays greedily on the same 64 standard starts per character. Validation games do not count toward the training budget.
+
+| Character | Mean final floor | Reached Act II | Reached Act III |
+| --- | ---: | ---: | ---: |
+| Ironclad | 29.13 | 53 / 64 | 9 / 64 |
+| Silent | 26.36 | 51 / 64 | 8 / 64 |
+| Defect | 32.02 | 58 / 64 | 13 / 64 |
+| Watcher | 21.13 | 32 / 64 | 2 / 64 |
+| **All four** | **27.16** | **194 / 256** | **32 / 256** |
+
+Both checkpoints come from one training run. Without a parallel run using only standard starts, we cannot separate the effect of varied openings from the effect of additional training.
+
+## Released model · V6 Watcher card ordering
 
 [Download V6 for Watcher](https://github.com/temper-zhong/SpireRL/releases/tag/v6-watcher-20261218) · [Run the model](docs/reproduce.md#watcher-v6) · [Experiment details in Chinese](docs/watcher-order.zh-CN.md)
 
-V6 keeps the base policy frozen and trains a second network to rank playable cards and targets. On 512 paired starts without search, **232 games reached Act II**, compared with 147 for the base policy. Mean final floor rose from 17.59 to 20.72. Neither policy cleared Act III. The archive includes both required weights, seed lists and evaluation summaries.
+This separate Watcher experiment freezes the base policy and trains a second network to rank playable cards and targets. On 512 paired starts without search, **232 games reached Act II**, compared with 147 for the base policy. Mean final floor rose from 17.59 to 20.72. Neither policy cleared Act III. The archive includes both Watcher weights, seed lists and evaluation summaries. The shared policy is still in training.
 
 ## Earlier experiments
 
@@ -35,7 +59,7 @@ The first study tracked six training runs at 19 checkpoints each. The plot shows
 
 ## Reproduce the analysis
 
-With Python and NumPy, regenerate both figures and the paired bootstrap estimate from the [published aggregates](docs/experiments/). This path requires no game installation, model weights or GPU.
+With Python and NumPy, regenerate the two earlier baseline figures and the paired bootstrap estimate from the [published aggregates](docs/experiments/). The V6 training chart above is a snapshot from local logs. The commands below require no game installation, model weights or GPU.
 
 ```sh
 git clone https://github.com/temper-zhong/SpireRL.git
